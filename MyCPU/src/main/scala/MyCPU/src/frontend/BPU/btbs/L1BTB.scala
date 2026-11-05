@@ -31,7 +31,7 @@ class L1BTB(implicit p: Parameters) extends Module {
 
         val req = Input(Vec(p(FETCH_WIDTH), new L1BTBReqInfo))
         val resp = Output(new L1BTBRespInfo)
-        val update = Input(Vec(p(FETCH_WIDTH), new L1BTBUpdateInfo)) // no bank conflict update
+        val update = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new L1BTBUpdateInfo))) // no bank conflict update
         val if2_l1_btb_hit = Output(Vec(p(FETCH_WIDTH), Bool()))
     })
 
@@ -49,7 +49,7 @@ class L1BTB(implicit p: Parameters) extends Module {
     
     val l1_btb_mem = Seq.tabulate(bankNum)(b => 
         Seq.tabulate(wayNum)(
-            w => new LargeSyncBank(clock, reset, EntryNum / bankNum / wayNum, new L1BTBEntry, "l1btbbank_" + b.toString + w.toString)
+            w => Module(new SRAMImpl(EntryNum / bankNum / wayNum, indexBits, new L1BTBEntry, "l1btbbank_" + b.toString + w.toString))
         )
     )
 
@@ -111,9 +111,12 @@ class L1BTB(implicit p: Parameters) extends Module {
         }
 
         for(w <- 0 until wayNum) {
+            l1_btb_mem(b)(w).io.en := !(reset.asBool)
+            l1_btb_mem(b)(w).io.raddr := bankRow
+
             val if1_memReadResult = Mux(
                 if1_reqValid,
-                l1_btb_mem(b)(w).read(bankRow).asTypeOf(new L1BTBEntry),
+                l1_btb_mem(b)(w).io.rdata.asTypeOf(new L1BTBEntry),
                 0.U.asTypeOf(new L1BTBEntry)
             )   
 
@@ -164,11 +167,11 @@ class L1BTB(implicit p: Parameters) extends Module {
     }
 
     // same update logic for hit and update
-    val updatePC = io.update.map(_.pc)
-    val updateIsCall = io.update.map(_.isCall)
-    val updateIsReturn = io.update.map(_.isReturn)
-    val updateTarget = io.update.map(_.target)
-    val updateValid = io.update.map(_.valid)
+    val updatePC = io.update.bits.map(_.pc)
+    val updateIsCall = io.update.bits.map(_.isCall)
+    val updateIsReturn = io.update.bits.map(_.isReturn)
+    val updateTarget = io.update.bits.map(_.target)
+    val updateValid = io.update.bits.map(_.valid)
 
     if(wayNum > 1) {
         val fifoPtr = RegInit(VecInit(
@@ -181,9 +184,14 @@ class L1BTB(implicit p: Parameters) extends Module {
             val updateBankId = updatePC(j)(bankBits + offsetBits - 1, offsetBits)
             val updateRowId = updatePC(j)(indexBits + offsetBits - 1, offsetBits + bankBits)
             val updateTag = updatePC(j)(tagBits + indexBits + offsetBits - 1, offsetBits + indexBits)
-
+            
             val waySel = fifoPtr(j)(updateRowId)
             for(i <- 0 until wayNum) {
+                l1_btb_mem(j)(i).io.wen := false.B
+                l1_btb_mem(j)(i).io.waddr := 0.U
+                l1_btb_mem(j)(i).io.wdata := 0.U
+                l1_btb_mem(j)(i).io.mask := ~(0.U)((new L1BTBEntry).getWidth.W)
+
                 when(i.U === waySel && updateValid(j)) {
                     assert(updateBankId === j.U,
                         "l1 btb update pc: 0x%x, (%d) targets bank %d, expected bank %d", updatePC(j), j.U, updateBankId, j.U)
@@ -193,7 +201,11 @@ class L1BTB(implicit p: Parameters) extends Module {
                     updateItem.isReturn := updateIsReturn(j)
                     updateItem.valid := true.B
                     updateItem.target := updateTarget(j)
-                    l1_btb_mem(j)(i).write(updateRowId, ~(0.U)(updateItem.getWidth.W), updateItem.asUInt)
+
+                    l1_btb_mem(j)(i).io.wen := true.B
+                    l1_btb_mem(j)(i).io.waddr := updateRowId
+                    l1_btb_mem(j)(i).io.wdata := updateItem.asUInt
+                    l1_btb_mem(j)(i).io.mask := ~(0.U)(updateItem.getWidth.W)
                     // l1_btb_tag_array(j)(i).write(updateRowId, updateTag)
                     // l1_btb_prop_array(j)(i).write(updateRowId, Cat(1.U(1.W), updateIsCall(j), updateIsReturn(j)))
                     // l1_btb_target_array(j)(i).write(updateRowId, updateTarget(j))
@@ -209,6 +221,11 @@ class L1BTB(implicit p: Parameters) extends Module {
             val updateTag = updatePC(j)(tagBits + indexBits + offsetBits - 1, offsetBits + indexBits)
             assert(updateBankId === j.U,
                 "l1 btb update(%d) targets bank %d, expected bank %d", j.U, updateBankId, j.U)
+            l1_btb_mem(j)(0).io.wen := false.B
+            l1_btb_mem(j)(0).io.waddr := 0.U
+            l1_btb_mem(j)(0).io.wdata := 0.U
+            l1_btb_mem(j)(0).io.mask := ~(0.U)((new L1BTBEntry).getWidth.W) 
+
             when(updateValid(j)) {
                 val updateItem = WireInit(0.U.asTypeOf((new L1BTBEntry)))
                 updateItem.tag := updateTag
@@ -216,8 +233,14 @@ class L1BTB(implicit p: Parameters) extends Module {
                 updateItem.isReturn := updateIsReturn(j)
                 updateItem.valid := true.B
                 updateItem.target := updateTarget(j)
-                l1_btb_mem(j)(0).write(updateRowId, ~(0.U)(updateItem.getWidth.W), updateItem.asUInt)
+
+                l1_btb_mem(j)(0).io.wen := true.B
+                l1_btb_mem(j)(0).io.waddr := updateRowId
+                l1_btb_mem(j)(0).io.wdata := updateItem.asUInt
+                l1_btb_mem(j)(0).io.mask := ~(0.U)(updateItem.getWidth.W) 
             }
         }
     }
+    // notify update done
+    io.update.ready := true.B
 }   

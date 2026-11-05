@@ -20,14 +20,14 @@ class DCacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     val io = IO(new Bundle {
         val flush = Input(Bool())
         // from dcache wb buffer
-        val mem4_wb_req = Input(new DCacheWriteBackReq)
+        val dcache_wb_req = Input(new DCacheWriteBackReq)
+        val dcache_wb_deq_enable = Output(Bool())
+        val dcache_write_refill_stall = Input(Bool())
         // from dcache sram
         val mem3_dcache_refill_req = Input(Vec(bankNum, new CacheRefillReq))
         val mem3_dcache_mshr_enqReady = Output(Bool())
         // to replace policy module
         val dcacheReplaceRefillReq = Output(new ReplacePolicyRefillReqInfo)
-        // store buffer deq, when cacheline write back
-        val storeBufferDeqEnable = Output(Bool())
         // to dcache sram
         val dcache_refill_resp = Output(new DCacheRefillResp)
         // as master send req to crossbar
@@ -38,6 +38,8 @@ class DCacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
 
     val refill_start = WireInit(false.B)
     val refill_pa = RegInit(0.U.asTypeOf(new PhysicalAddress))
+    val refill_wen = RegInit(false.B)
+    val refill_mshr_id = RegInit(0.U(log2Ceil(p(DCacheMSHRNum)).W))
 
     val write_back_start = WireInit(false.B)
     val write_back_pa = RegInit(0.U.asTypeOf(new PhysicalAddress))
@@ -70,12 +72,18 @@ class DCacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
 
     refill_start := mshr_buffer.io.deq.valid
     refill_pa := mshr_buffer.io.deq.pa
+    refill_wen := mshr_buffer.io.deq.wen
+    // do not use this mshr id
+    // refill_mshr_id := 0.U
+    
+    // write back control
+    io.dcache_wb_deq_enable := wState === s_write_idle
 
     // AR Channel
     io.axi4_master.ar.bits.id := 1.U
     io.axi4_master.ar.bits.burst := 1.U
     io.axi4_master.ar.bits.addr := refill_pa.bits
-    io.axi4_master.ar.bits.len := 3.U
+    io.axi4_master.ar.bits.len := (burst_len - 1).U
     io.axi4_master.ar.bits.size := log2Ceil(p(DATA_WIDTH) / 8).U
 
     io.axi4_master.ar.valid := (rState === s_read_raddr)
@@ -87,12 +95,14 @@ class DCacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     io.dcache_refill_resp.valid := rState === s_read_rresp
     io.dcache_refill_resp.data := rCacheLineBuffer
     io.dcache_refill_resp.pa := refill_pa
+    io.dcache_refill_resp.wen := refill_wen
 
     io.dcacheReplaceRefillReq.valid := rState === s_read_rresp
     io.dcacheReplaceRefillReq.index := refill_pa.bits(
         p(DCacheIndexBits) + p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1,
         p(L1CacheOffsetBits) + p(FETCH_OFFSET)        
     )
+    io.dcacheReplaceRefillReq.mshr_id := refill_mshr_id
 
     // read fsm
     switch(rState) {
@@ -117,21 +127,18 @@ class DCacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
         }
         is(s_read_rresp) {
             rBeatCnt := 0.U
-            rState := s_read_idle
+            rState := Mux(!io.dcache_write_refill_stall, s_read_idle, rState)
         }
     }
 
-    // now store buffer can deq
-    io.storeBufferDeqEnable := io.mem4_wb_req.valid
-
-    write_back_start := io.mem4_wb_req.valid
-    write_back_pa := io.mem4_wb_req.pa
+    write_back_start := io.dcache_wb_req.valid
+    write_back_pa := io.dcache_wb_req.pa
 
     // AW Channel
     io.axi4_master.aw.bits.id := 1.U
     io.axi4_master.aw.bits.addr := write_back_pa.bits
     io.axi4_master.aw.bits.burst := 1.U
-    io.axi4_master.aw.bits.len := 3.U
+    io.axi4_master.aw.bits.len := (burst_len - 1).U
     io.axi4_master.aw.bits.size := log2Ceil(p(DATA_WIDTH) / 8).U
 
     io.axi4_master.aw.valid := wState === s_write_waddr
@@ -155,7 +162,7 @@ class DCacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     io.axi4_master.w.valid := wState === s_write_wdata
 
     // B Channel
-    io.axi4_master.b.ready := io.axi4_master.b.valid
+    io.axi4_master.b.ready := wState === s_write_wresp
 
     switch(wState) {
         is(s_write_idle) {
@@ -164,7 +171,7 @@ class DCacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
                 // prepare cacheLine
                 for(l <- 0 until p(L1CacheLineLength)) {
                     wCacheLineBuffer(l) := 
-                        io.mem4_wb_req.cacheLine.datas(l)
+                        io.dcache_wb_req.cacheLine.datas(l)
                 }
             }
         }

@@ -8,7 +8,7 @@ import MyCPU.config._
 import MyCPU.io._
 import MyCPU.utils._
 
-// lutram impl
+// lutram impl/ regfile impl
 class PRFTable(size: Int, id: Int)(implicit p: Parameters) extends Module {
     val bank_num = p(PRF_BANKNUM)
     val bankBits = log2Ceil(bank_num)
@@ -16,22 +16,57 @@ class PRFTable(size: Int, id: Int)(implicit p: Parameters) extends Module {
         val read_reqs = Input(Vec(2, new PRFReadReq))
         val read_resps = Output(Vec(2, UInt(p(DATA_WIDTH).W)))
         val write_req = Input(new PRFWriteReq)
+        val pregfiles = Output(Vec(size, UInt(p(DATA_WIDTH).W)))
     })
 
-    val pregfiles = Seq.tabulate(2)(
-        i => new LargeBank(clock, reset, size, UInt(p(DATA_WIDTH).W), "prf_bank" + id.toString + "_" + i.toString)
-    )
+    if(!p(SIM_FLAG)) {
+        val pregfiles = Seq.tabulate(2)(
+            i => Module(new LUTRAMImpl(size, UInt(p(DATA_WIDTH).W), "prf_bank" + id.toString + "_" + i.toString))
+        )
 
-    for(i <- 0 until 2) {
-        when(io.read_reqs(i).pd === io.write_req.pd && io.read_reqs(i).valid && io.write_req.valid) {
-            io.read_resps(i) := io.write_req.result
-        }.otherwise {
-            io.read_resps(i) := Mux(io.read_reqs(i).valid, pregfiles(i).read(io.read_reqs(i).pd(p(PREG_WIDTH) - 1, bankBits)), 0.U)
+        for(i <- 0 until 2) {
+            pregfiles(i).io.en := !(reset.asBool)
+            pregfiles(i).io.wen := false.B
+            pregfiles(i).io.raddr := 0.U
+            pregfiles(i).io.waddr := 0.U
+            pregfiles(i).io.wdata := 0.U
+            pregfiles(i).io.mask := ~(0.U)(p(DATA_WIDTH).W)
+            when(io.read_reqs(i).pd === io.write_req.pd && io.read_reqs(i).valid && io.write_req.valid) {
+                io.read_resps(i) := io.write_req.result
+            }.otherwise {
+                pregfiles(i).io.raddr := io.read_reqs(i).pd(p(PREG_WIDTH) - 1, bankBits)
+                io.read_resps(i) := Mux(io.read_reqs(i).valid, pregfiles(i).io.rdata, 0.U)
+            }
+
+            when(io.write_req.valid) {
+                pregfiles(i).io.wen := true.B
+                pregfiles(i).io.waddr := io.write_req.pd(p(PREG_WIDTH) - 1, bankBits)
+                pregfiles(i).io.mask := ~(0.U)(p(DATA_WIDTH).W)
+                pregfiles(i).io.wdata := io.write_req.result
+            }
         }
 
-        when(io.write_req.valid) {
-            pregfiles(i).write(io.write_req.pd(p(PREG_WIDTH) - 1, bankBits), ~(0.U)(p(DATA_WIDTH).W), io.write_req.result)
+        io.pregfiles := VecInit((0 until size).map(i => 0.U(p(DATA_WIDTH).W)))
+    }
+    else {
+        val pregfiles = Seq.tabulate(2)(
+            // i => Module(new LUTRAMImpl(size, UInt(p(DATA_WIDTH).W), "prf_bank" + id.toString + "_" + i.toString))
+            i => RegInit(VecInit(Seq.fill(size)(0.U(p(DATA_WIDTH).W))))
+        )
+
+        for(i <- 0 until 2) {
+            when(io.read_reqs(i).pd === io.write_req.pd && io.read_reqs(i).valid && io.write_req.valid) {
+                io.read_resps(i) := io.write_req.result
+            }.otherwise {
+                io.read_resps(i) := Mux(io.read_reqs(i).valid, 
+                    pregfiles(i)(io.read_reqs(i).pd(p(PREG_WIDTH) - 1, bankBits)), 0.U)
+            }
+            
+            when(io.write_req.valid) {
+                pregfiles(i)(io.write_req.pd(p(PREG_WIDTH) - 1, bankBits)) := io.write_req.result
+            }            
         }
+        io.pregfiles := pregfiles(0)
     }
 }
 
@@ -77,6 +112,16 @@ class PRF(implicit p: Parameters) extends Module {
         b => Module(new PRFTable(perBankSize, b))
     )
 
+    val prf_sync = Module(new PRFSyncAPI)
+    prf_sync.io.prfTable := VecInit((0 until preg_num).map(i => {
+        val bankId = i % bank_num
+        val pregId = i / bank_num
+        val entry = WireInit(0.U.asTypeOf(new PRFEntry))
+        entry.valid := true.B
+        entry.value := pregs(bankId).io.pregfiles(pregId)
+        entry
+    }))
+    
     val prfWbQueue = Module(new PRFWbQueue)
 
     prfWbQueue.io.aluResult := io.aluResult

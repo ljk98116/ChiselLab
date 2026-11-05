@@ -40,24 +40,25 @@ class BranchUnit(implicit p: Parameters) extends Module {
         }
     }
 
+    br_jump := false.B
     switch(io.branch_inputs.funct3) {
         is(Funct3Val.BEQ) {
-            br_jump := io.branch_inputs.data1 === io.branch_inputs.data2
+            br_jump := (io.branch_inputs.data1 === io.branch_inputs.data2) && io.branch_inputs.valid
         }
         is(Funct3Val.BNE) {
-            br_jump := io.branch_inputs.data1 =/= io.branch_inputs.data2            
+            br_jump := io.branch_inputs.data1 =/= io.branch_inputs.data2 && io.branch_inputs.valid            
         }
         is(Funct3Val.BLT) {
-            br_jump := less_than             
+            br_jump := less_than && io.branch_inputs.valid             
         }
         is(Funct3Val.BGE) {
-            br_jump := !less_than
+            br_jump := !less_than && io.branch_inputs.valid
         }
         is(Funct3Val.BLTU) {
-            br_jump := io.branch_inputs.data1 < io.branch_inputs.data2
+            br_jump := io.branch_inputs.data1 < io.branch_inputs.data2 && io.branch_inputs.valid
         }
         is(Funct3Val.BGEU) {
-            br_jump := !(io.branch_inputs.data1 < io.branch_inputs.data2)
+            br_jump := !(io.branch_inputs.data1 < io.branch_inputs.data2) && io.branch_inputs.valid
         }
     }
 

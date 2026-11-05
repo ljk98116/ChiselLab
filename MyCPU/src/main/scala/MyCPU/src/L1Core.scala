@@ -17,7 +17,10 @@ import MyCPU.utils._
 // processor state broadcast through wire use piperegs per 4 cycles
 // [4 x percycle delay] pipe processor statejj
 class L1Core(implicit p: Parameters) extends Module {
+  val bankNum = p(LDU_NUM) + p(STU_NUM)
   val io = IO(new Bundle {
+    val itlb_refill_req = Output(new ITLBRefillReq)
+    val dtlb_refill_reqs = Output(Vec(bankNum, new DTLBRefillReq))
     val axi = new AXI4(p(ADDR_WIDTH), p(DATA_WIDTH), 4)
   })
 
@@ -36,6 +39,8 @@ class L1Core(implicit p: Parameters) extends Module {
 
   // to do: axi crossbar
   val crossbar = Module(new AXI4Crossbar(1, 2))
+
+  val memory = Module(new AXI4Sram(0x2000000, p(ADDR_WIDTH), p(DATA_WIDTH), 4))
 
   // frontend <> icache
   frontEnd.io.icache_stall_req := icache.io.if2_icache_stall_req
@@ -60,9 +65,16 @@ class L1Core(implicit p: Parameters) extends Module {
   // frontend <> itlb
   itlb.io.req := frontEnd.io.if0_itlb_req
   frontEnd.io.if1_itlb_resp := itlb.io.resp
+  itlb.io.flush := front_end_broadcaster.io.redirect_output.flush
+  itlb.io.if1_stall := frontEnd.io.if1_stall
+  itlb.io.update := 0.U.asTypeOf(new ITLBUpdateInfo)
 
   // itlb > icache
   icache.io.if1_itlb_resp := itlb.io.resp
+  io.itlb_refill_req := itlb.io.refill_req
+
+  // icache <> broadcaster
+  icache.io.commit_flush := front_end_broadcaster.io.redirect_output.flush
 
   // icache <> crossbar
   icache.io.axi4_master.ar <> crossbar.io.slave_axi4s(0).ar
@@ -77,7 +89,12 @@ class L1Core(implicit p: Parameters) extends Module {
   middleEnd.io.if5_instValid_i := frontEnd.io.if5_instValid
   middleEnd.io.if5_br_pred_info_vec_i := frontEnd.io.if5_br_pred_info_vec
 
-  frontEnd.io.stall_from_backpipe := middleEnd.io.rename1_stall || middleEnd.io.rename2_stall
+  frontEnd.io.stall_from_backpipe := 
+    middleEnd.io.rename1_stall || middleEnd.io.rename2_stall ||
+    middleEnd.io.if5_stall
+
+  frontEnd.io.wb1_l1_btb_update <> middleEnd.io.wb1_l1_btb_update
+  frontEnd.io.wb1_predictor_update <> middleEnd.io.wb1_predictor_update
 
   // to do: jal redirect from decode
 
@@ -98,16 +115,41 @@ class L1Core(implicit p: Parameters) extends Module {
   middleEnd.io.commit_regid_write_back := backEnd.io.freeRegIdBufferUpdate
   middleEnd.io.commit_robId_write_back := backEnd.io.freeRobIdBufferUpdate
   middleEnd.io.inorder_locs := backEnd.io.inorder_locs
+  middleEnd.io.aluResult := backEnd.io.aluResult
 
   middleEnd.io.stall_from_backpipe := backEnd.io.issue0_stall
   middleEnd.io.loadRAWHarvard <> backEnd.io.load_raw_harvards
+  middleEnd.io.commit_refill_write_back <> backEnd.io.commit_refill_write_back
+  middleEnd.io.ftq_release_reqs <> backEnd.io.ftq_release_reqs
 
   // backend <> dcache
+  dcache.io.mem0_bank_reqs := backEnd.io.mem0_bank_reqs
+
+  backEnd.io.dcache_refill_resp := dcache.io.dcache_refill_resp
+  backEnd.io.dcache_way_refill_resp := dcache.io.dcache_refill_way_update
+  backEnd.io.mem3_dcache_hitInfos := dcache.io.mem3_dcache_hitInfos
+  backEnd.io.storeBufferDeqEnables := dcache.io.storeBufferDeqEnables
+  backEnd.io.mem2_dtlb_miss_infos := dcache.io.mem2_dtlb_miss_infos
+  dcache.io.mem5_wb_buffer_enq := backEnd.io.mem5_wr_enqs
+  dcache.io.flush := backEnd.io.commit_redirect.bits.flush
+  backEnd.io.mem3_mshr_stall := dcache.io.mem3_mshr_stall
+  backEnd.io.dcache_wr_enq_ready := dcache.io.dcache_wr_enq_ready
 
   // backend <> dtlb
+  dtlb.io.flush := backEnd.io.commit_redirect.bits.flush
+  // assume dtlb always hit, then when mshr stall, stall read dtlb
+  dtlb.io.mem2_stall := backEnd.io.mem3_mshr_stall
 
-  // dcache <> dcache wb queue
-  
+  dtlb.io.mem1_reqs := backEnd.io.mem1_dtlb_reqs
+  // to do: pagewalker
+  dtlb.io.update := VecInit((0 until p(STU_NUM) + p(LDU_NUM)).map(i =>
+    0.U.asTypeOf(new DTLBUpdateInfo)  
+  ))
+
+  io.dtlb_refill_reqs := dtlb.io.refill_reqs
+
+  // dcache <> dtlb
+  dcache.io.mem2_dtlb_resps := dtlb.io.mem2_resps
 
   // dcache <> crossbar
   dcache.io.axi4_master.ar <> crossbar.io.slave_axi4s(1).ar
@@ -122,4 +164,26 @@ class L1Core(implicit p: Parameters) extends Module {
   io.axi.aw <> crossbar.io.master_axi4s(0).aw
   io.axi.w <> crossbar.io.master_axi4s(0).w
   io.axi.b <> crossbar.io.master_axi4s(0).b
+
+  // broadcasters
+  middle_end_broadcaster.io.last_stage_redirect := backEnd.io.commit_redirect.bits
+  backEnd.io.commit_redirect.ready := middle_end_broadcaster.io.ready_output
+  middle_end_broadcaster.io.last_stage_ready := front_end_broadcaster.io.ready_output
+  front_end_broadcaster.io.last_stage_redirect := middle_end_broadcaster.io.redirect_output
+  middle_end_broadcaster.io.last_stage_valid := backEnd.io.commit_redirect.valid
+  front_end_broadcaster.io.last_stage_valid := middle_end_broadcaster.io.valid_output
+
+  frontEnd.io.commit_redirect.bits := front_end_broadcaster.io.redirect_output
+  frontEnd.io.commit_redirect.valid := front_end_broadcaster.io.valid_output
+
+  middleEnd.io.commit_redirect.bits := middle_end_broadcaster.io.redirect_output
+  middleEnd.io.commit_redirect.valid := middle_end_broadcaster.io.valid_output
+
+  front_end_broadcaster.io.last_stage_ready := frontEnd.io.commit_redirect.ready
+
+  memory.io.axi4_slave.ar <> crossbar.io.master_axi4s(0).ar
+  memory.io.axi4_slave.r <> crossbar.io.master_axi4s(0).r
+  memory.io.axi4_slave.aw <> crossbar.io.master_axi4s(0).aw
+  memory.io.axi4_slave.w <> crossbar.io.master_axi4s(0).w
+  memory.io.axi4_slave.b <> crossbar.io.master_axi4s(0).b
 }

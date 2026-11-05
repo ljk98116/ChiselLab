@@ -7,6 +7,10 @@ import MyCPU.config._
 import org.chipsalliance.cde.config._
 
 class DecodeResultBundle(implicit p: Parameters) extends Bundle with HasValid {
+    val bankNum = p(FETCH_WIDTH)
+    val perBankSize = (p(FTQ_SIZE) + bankNum - 1) / bankNum
+    val ptrWidth = log2Ceil(perBankSize)
+
     val valid = Bool()
     val pc = UInt(p(ADDR_WIDTH).W)
     val imm = UInt(p(DATA_WIDTH).W)
@@ -20,4 +24,5 @@ class DecodeResultBundle(implicit p: Parameters) extends Bundle with HasValid {
     val HasRs1 = Bool()
     val HasRs2 = Bool()
     val HasRd = Bool()
+    val FTQId = UInt(ptrWidth.W)
 }

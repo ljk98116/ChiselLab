@@ -1,6 +1,7 @@
 #ifndef DUTMODEL_CPUSTATE_HPP
 #define DUTMODEL_CPUSTATE_HPP
 
+#include <dutmodels/mem/memory.hpp>
 #include <refmodels/spike/spike_state.hpp>
 #include <utils/elf_loader.hpp>
 
@@ -32,9 +33,6 @@ namespace emulator {
   extern std::unordered_map<size_t, unsigned long long> csrs[MAX_HART_ID + 1];
   extern std::unordered_map<size_t, unsigned long long> rats[MAX_HART_ID + 1];
 
-  extern std::unordered_map<std::string, std::vector<unsigned long long> > srams[MAX_HART_ID + 1];
-  extern std::unordered_map<std::string, std::vector<unsigned long long> > lut_rams[MAX_HART_ID + 1];
-
   extern std::deque<InstInfo> itrace, mtrace, ftrace;
 
   void print_itrace();
@@ -50,8 +48,6 @@ namespace emulator {
     "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7",
     "s8", "s9", "s10","s11", "t3", "t4", "t5", "t6"
   };
-
-  
 }
 
 #endif

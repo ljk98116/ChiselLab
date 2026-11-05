@@ -18,8 +18,5 @@ namespace emulator {
 
   std::unordered_map<size_t, unsigned long long> csrs[MAX_HART_ID + 1];
   std::unordered_map<size_t, unsigned long long> rats[MAX_HART_ID + 1];
-
-  std::unordered_map<std::string, std::vector<unsigned long long> > srams[MAX_HART_ID + 1];
-  std::unordered_map<std::string, std::vector<unsigned long long> > lut_rams[MAX_HART_ID + 1];
   std::deque<InstInfo> itrace, mtrace, ftrace;
 }

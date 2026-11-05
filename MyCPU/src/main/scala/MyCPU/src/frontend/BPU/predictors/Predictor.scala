@@ -25,7 +25,7 @@ abstract class Predictor(implicit p: Parameters) extends Module {
         // redirect
         val if3_redirect = Input(new IF3RedirectInfo)
         // with different banks
-        val update = Input(Vec(p(FETCH_WIDTH), new PredictorUpdateInfo))
+        val update = Flipped(DecoupledIO((Vec(p(FETCH_WIDTH), new PredictorUpdateInfo))))
         // predict result
         val if0_predict = Output(Vec(p(FETCH_WIDTH), new PredictorRespInfo))
         val if1_predict = Output(Vec(p(FETCH_WIDTH), new PredictorRespInfo))

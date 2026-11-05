@@ -8,42 +8,68 @@
 #endif
 #include <bits/ranges_base.h>
 
-#include "VMyCPU.h"
+#include "VL1Core.h"
 #include <iostream>
 
 class MyCPUTester {
   public:
-    explicit MyCPUTester(const char *fst_file) {
-      dut = new VMyCPU;
-#ifdef SIMFLAG
-      Verilated::traceEverOn(true);
-      tfp = new VerilatedFstC;
-      dut->trace(tfp, 10);
+    explicit MyCPUTester(int argc, const char **argv, const char *fst_file)
+        : tm(0), period(0) {
+    #ifdef SIMFLAG
+      ctx = new VerilatedContext;
+      ctx->commandArgs(argc, argv);
+      ctx->traceEverOn(true);
+      dut = new VL1Core{ctx};
+      tfp = new VerilatedFstC{ctx};
+      dut->trace(tfp, 99);
       tfp->open(fst_file);
       assert(tfp->isOpen());
-#endif
-    }
+    #else
+      dut = new VL1Core;
+    #endif
 
-    ~MyCPUTester() {
-#ifdef SIMFLAG
-      if(tfp) {
-        tfp->close();
+      dut->reset = 1;
+      dut->clock = 0;
+      for(int k = 0; k < 5; ++k) {
+        // 1 tick here
+        for(int kk = 0; kk < 2; ++kk) {
+          dut->eval();
+        #ifdef SIMFLAG
+          tfp->dump(ctx->time());     // t=0 处的唯一一次 dump
+          ctx->timeInc(500);
+        #endif
+          dut->clock ^= 1;
+        }
+        ++period;
       }
-      delete tfp;
-#endif
-      delete dut;
     }
 
     void tick() {
-      dut->clock = 0; dut->eval();
-#ifdef SIMFLAG
-      tfp->dump(tm++);
-#endif
-      dut->clock = 1; dut->eval();
-#ifdef SIMFLAG
-      tfp->dump(tm++);
-#endif
+      dut->reset = 0;
+      for(int i=0;i<2;++i) {
+          dut->eval();
+        #ifdef SIMFLAG
+          tfp->dump(ctx->time());     // t=0 处的唯一一次 dump
+          ctx->timeInc(500);
+        #endif
+          dut->clock ^= 1;
+      }
       ++period;
+    }
+
+    ~MyCPUTester() {
+      std::cerr << "[~MyCPUTester] destructor called, period=" << period << "\n";
+#ifdef SIMFLAG
+      if(tfp != nullptr) {
+        tfp->close();
+        delete tfp;
+        tfp = nullptr;
+      }
+#endif
+      if(dut) {
+        delete dut;
+        dut = nullptr;
+      }
     }
 
     unsigned long long get_period() const {
@@ -61,11 +87,12 @@ class MyCPUTester {
   private:
 #ifdef SIMFLAG
     VerilatedFstC *tfp;
+    VerilatedContext *ctx;
 #endif
     uint64_t tm;
-    unsigned long long period;
+    uint64_t period;
     bool stop_flag = false;
-    VMyCPU *dut;
+    VL1Core *dut;
 };
 
 static MyCPUTester *tester = nullptr;
@@ -75,19 +102,18 @@ extern "C" {
     if(hart_id > MAX_HART_ID) {
       return false;
     }
-    for(int i=0;i<commit_nums[hart_id];++i) {
-      pcs[i] = commit_pcs[hart_id][i];
+    for(int i=0;i<dut_commit_nums[hart_id];++i) {
+      pcs[i] = dut_commit_pcs[hart_id][i];
     }
-    commit_num = commit_nums[hart_id];
+    commit_num = dut_commit_nums[hart_id];
     return true;
   }
 
-  VISABLE bool dut_init(int argc, char *argv[]) {
-    Verilated::commandArgs(argc, argv);
-    tester = new MyCPUTester("mycpu_waveform.fst");
-    std::cout << "DUT init with so: " << std::string(argv[1]) << std::endl;
-    memset(commit_pcs, 0, sizeof(unsigned long long) * (MAX_HART_ID + 1) * MAX_FETCH_WIDTH);
-    memset(commit_nums, 0, sizeof(size_t) * (MAX_HART_ID + 1));
+  VISABLE bool dut_init(int argc, const char *argv[]) {
+    tester = new MyCPUTester(argc, argv, "mycpu_waveform.fst");
+    std::cout << "DUT init done" << std::endl;
+    memset(dut_commit_pcs, 0, sizeof(unsigned long long) * (MAX_HART_ID + 1) * MAX_FETCH_WIDTH);
+    memset(dut_commit_nums, 0, sizeof(size_t) * (MAX_HART_ID + 1));
     memset(dut_gprs, 0, sizeof(unsigned long long) * (MAX_HART_ID + 1) * 32);
     return true;
   }
@@ -105,11 +131,12 @@ extern "C" {
   VISABLE bool dut_deinit() {
     if(tester != nullptr) {
       delete tester;
+      tester = nullptr;
     }
     return true;
   }
 
-  VISABLE bool get_dut_gprs(int hart_id, unsigned long long gprs[], int gpr_num) {
+  VISABLE bool get_gprs(int hart_id, unsigned long long gprs[], int gpr_num) {
     if(hart_id > MAX_HART_ID) {
       return false;
     }
@@ -159,15 +186,19 @@ extern "C" {
     return true;
   }
 
-  VISABLE bool dut_get_sram_content(
-    int hart_id, const std::string& name, 
-    std::vector<unsigned long long>& sram
-  ) {
-    if(hart_id >= MAX_HART_ID || srams[hart_id].find(name) == srams[hart_id].end()) {
-      return false;
-    }
-    sram = srams[hart_id][name];
+  VISABLE bool get_dut_commit_infos(int hart_id, size_t& commit_num, unsigned long long commit_pcs[]) {
+    commit_num = dut_commit_nums[hart_id];
+    memcpy(commit_pcs, dut_commit_pcs[hart_id], sizeof(unsigned long long) * MAX_FETCH_WIDTH);
     return true;
   }
+
+  VISABLE bool get_dut_gprs(int hart_id, unsigned long long gprs[], int gpr_num) { 
+    // get PRF sram
+    
+    // memcpy
+    
+    return true;
+  }
+
 
 }

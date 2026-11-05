@@ -39,7 +39,7 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
 
     val sIdle :: sAddr :: sRead :: sResp :: Nil = Enum(4)
     val state = RegInit(sIdle)
-    val burst_len = p(L1CacheLineLength)
+    val burst_len = p(L1CacheLineLength) >> 1
     // IDLE -> AR -> R -> Resp -> IDLE
     val cacheLineBuffer = RegInit(VecInit(
         Seq.fill(burst_len)(0.U(p(DATA_WIDTH).W))
@@ -76,8 +76,8 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     io.axi4_master.ar.bits.id := 0.U
     io.axi4_master.ar.bits.burst := 1.U
     io.axi4_master.ar.bits.addr := refill_pa.bits
-    io.axi4_master.ar.bits.len := 3.U
-    io.axi4_master.ar.bits.size := log2Ceil(p(DATA_WIDTH) / 8).U
+    io.axi4_master.ar.bits.len := (burst_len - 1).U
+    io.axi4_master.ar.bits.size := log2Ceil(p(DATA_WIDTH) / 8).U // 4bytes/beat
 
     io.axi4_master.ar.valid := (state === sAddr)
 
@@ -86,7 +86,15 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
 
     // resp
     io.icache_refill_resp.valid := (state === sResp)
-    io.icache_refill_resp.data := cacheLineBuffer
+    for(i <- 0 until p(L1CacheLineLength)) {
+        if((i % 2) == 0) {
+            io.icache_refill_resp.data(i) := cacheLineBuffer(i / 2)(p(INST_WIDTH) - 1, 0)
+        }
+        else {
+            io.icache_refill_resp.data(i) := cacheLineBuffer(i / 2)(p(DATA_WIDTH) - 1, p(INST_WIDTH))
+        }
+    }
+
     io.icache_refill_resp.pa := refill_pa
 
     io.icacheReplaceRefillReq.valid := state === sResp

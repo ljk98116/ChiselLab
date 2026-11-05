@@ -37,10 +37,12 @@ bool elf_loader::init(const std::string& filepath) {
   if(!parse_elf_header()) {
     return false;
   }
+
   // // load section datas
   if(!load_sections()) {
     return false;
   }
+
   return true;
 }
 

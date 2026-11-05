@@ -33,10 +33,13 @@ class MemStages(implicit p: Parameters) extends Module {
         val mem2_st_stalls = Output(Vec(p(STU_NUM), Bool()))
         val mem1_ld_results = Output(Vec(p(LDU_NUM), new AGUResult))
         val mem1_st_results = Output(Vec(p(STU_NUM), new AGUResult))
+        // to dtlb
+        val mem1_dtlb_reqs = Output(Vec(bankNum, new DTLBReqInfo))
         // to dcache
         val mem0_bank_reqs = Output(Vec(bankNum, new DCacheReq))
-        val mem4_ldu_wb_stall = Input(Bool())
-        val mem4_stu_wb_stall = Input(Bool())
+        // from load/store wb queue
+        val mem5_ldu_wb_stall = Input(Bool())
+        val mem5_stu_wb_stall = Input(Bool())
         // stall from dtlb and mshr
         val mem2_dtlb_miss_infos = Input(Vec(bankNum, new DTLBMissInfo))
         val mem3_mshr_stall = Input(Bool()) 
@@ -53,8 +56,10 @@ class MemStages(implicit p: Parameters) extends Module {
         val mem5_stu_deqs = Input(Vec(p(STU_NUM), new StoreWbQueueItem))
         // agu result
         val mem5_ldu_result_o = Output(Vec(p(LDU_NUM), new LDUResult))
-        // to dcache wb queue
-        val mem4_wb_enqs = Output(Vec(p(STU_NUM), new DCacheWriteBackReq))
+        // from dcache write queue
+        val dcache_wr_enq_ready = Input(Bool())
+        // to dcache wr queue
+        val mem5_wr_enqs = Output(Vec(p(STU_NUM), new DCacheWriteReq))
     })
 
     val mem0_ld_stalls = WireInit(VecInit(
@@ -291,6 +296,10 @@ class MemStages(implicit p: Parameters) extends Module {
         PipeReg(mem0_stu_result(i), mem1_st_stalls(i), io.flush)
     ))
 
+    val mem1_bank_reqs = VecInit((0 until bankNum).map(i => 
+        PipeReg(io.mem0_bank_reqs(i), mem1_bank_stalls(i), io.flush)    
+    ))
+
     // mem2 stage
     val mem2_ldu_result = VecInit((0 until p(LDU_NUM)).map(i =>
         PipeReg(mem1_ldu_result(i), mem2_ld_stalls(i), io.flush)
@@ -322,8 +331,14 @@ class MemStages(implicit p: Parameters) extends Module {
     ))
 
     val mem4_storeBuffer_resps = VecInit((0 until p(LDU_NUM)).map(i =>
-        PipeReg(mem3_storeBuffer_resps(i), io.mem4_ldu_wb_stall, io.flush)
+        PipeReg(mem3_storeBuffer_resps(i), io.mem5_ldu_wb_stall, io.flush)
     ))
+
+    for(i <- 0 until bankNum) {
+        io.mem1_dtlb_reqs(i).valid := mem1_bank_reqs(i).valid
+        io.mem1_dtlb_reqs(i).addr := mem1_bank_reqs(i).addr
+        io.mem1_dtlb_reqs(i).wen := mem1_bank_reqs(i).wen
+    }
 
     for(i <- 0 until p(LDU_NUM)) {
         mem3_ldu_enqs(i) := 0.U.asTypeOf(new LoadWbQueueItem)
@@ -371,8 +386,8 @@ class MemStages(implicit p: Parameters) extends Module {
 
     // mem4 stage, enq to load/store waiting queue
     // mem4 stage, deq item get real reg data
-    val mem4_ldu_enqs = PipeReg(mem3_ldu_enqs, io.mem4_ldu_wb_stall, io.flush)
-    val mem4_stu_enqs = PipeReg(mem3_stu_enqs, io.mem4_stu_wb_stall, io.flush)
+    val mem4_ldu_enqs = PipeReg(mem3_ldu_enqs, io.mem5_ldu_wb_stall, io.flush)
+    val mem4_stu_enqs = PipeReg(mem3_stu_enqs, io.mem5_stu_wb_stall, io.flush)
 
     val mem4_ldu_enqs_o = WireInit(VecInit(
         Seq.fill(p(LDU_NUM))(0.U.asTypeOf(new LoadWbQueueItem))
@@ -457,6 +472,7 @@ class MemStages(implicit p: Parameters) extends Module {
         io.mem5_ldu_result_o(i).result := Mux(mem4_storeBuffer_resps(i).valid, mem4_storeBuffer_resps(i).data, lduResultData)
         io.mem5_ldu_result_o(i).robLoc := io.mem5_ldu_deqs(i).robLoc
         io.mem5_ldu_result_o(i).valid := io.mem5_ldu_deqs(i).valid
+        io.mem5_ldu_result_o(i).flush_pc := 0.U
     }
 
     // store result
@@ -482,15 +498,16 @@ class MemStages(implicit p: Parameters) extends Module {
         cacheLineResult := io.mem5_stu_deqs(i).cacheLine
         cacheLineResult.datas(lineIdx) := writtenData
 
-        io.mem4_wb_enqs(i).valid := io.mem5_stu_deqs(i).valid
-        io.mem4_wb_enqs(i).cacheLine := cacheLineResult
-        io.mem4_wb_enqs(i).pa := io.mem5_stu_deqs(i).pa
-        io.mem4_wb_enqs(i).bankId := io.mem5_stu_deqs(i).bankId
-        io.mem4_wb_enqs(i).hitWay := io.mem5_stu_deqs(i).hitWay
+        io.mem5_wr_enqs(i).valid := io.mem5_stu_deqs(i).valid
+        io.mem5_wr_enqs(i).cacheLine := cacheLineResult
+        io.mem5_wr_enqs(i).pa := io.mem5_stu_deqs(i).pa
+        io.mem5_wr_enqs(i).bankId := io.mem5_stu_deqs(i).bankId
+        io.mem5_wr_enqs(i).hitWay := io.mem5_stu_deqs(i).hitWay
+        io.mem5_wr_enqs(i).idx := i.U
     }
 
     for(i <- 0 until p(LDU_NUM)) {
-        mem3_ld_stalls(i) := io.mem4_ldu_wb_stall || io.mem3_mshr_stall
+        mem3_ld_stalls(i) := io.mem5_ldu_wb_stall || io.mem3_mshr_stall
         val mem2_dtlb_miss_mask = VecInit((0 until bankNum).map(b => 
             io.mem2_dtlb_miss_infos(b).valid && 
             io.mem2_dtlb_miss_infos(b).robLoc === mem2_ldu_result(i).robLoc &&
@@ -512,7 +529,7 @@ class MemStages(implicit p: Parameters) extends Module {
     io.mem2_ld_stalls := mem2_ld_stalls
 
     for(i <- 0 until p(STU_NUM)) {
-        mem3_st_stalls(i) := io.mem4_stu_wb_stall || io.mem3_mshr_stall
+        mem3_st_stalls(i) := io.mem5_stu_wb_stall || io.mem3_mshr_stall || !io.dcache_wr_enq_ready
         val mem2_dtlb_miss_mask = VecInit((0 until bankNum).map(b => 
             io.mem2_dtlb_miss_infos(b).valid && 
             io.mem2_dtlb_miss_infos(b).robLoc === mem2_stu_result(i).robLoc &&
@@ -537,8 +554,8 @@ class MemStages(implicit p: Parameters) extends Module {
         mem1_bank_stalls(b) := 
             io.mem2_dtlb_miss_infos(b).valid ||
             io.mem3_mshr_stall ||
-            io.mem4_ldu_wb_stall ||
-            io.mem4_stu_wb_stall
+            io.mem5_ldu_wb_stall ||
+            io.mem5_stu_wb_stall
     }
     io.mem0_ld_bankconflict_stalls := mem0_ld_stalls
     io.mem0_st_bankconflict_stalls := mem0_st_stalls

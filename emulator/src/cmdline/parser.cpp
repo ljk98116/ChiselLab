@@ -1,4 +1,5 @@
 #include <cmdline/parser.hpp>
+#include <cmdline/argparser.hpp>
 #include <common/state.hpp>
 #include <common/eval.hpp>
 
@@ -31,14 +32,8 @@ namespace emulator {
     static bool has_exec = false;
     if(emu_mode_ == Mode::DIFF_TEST || emu_mode_ == Mode::DUT_ONLY) {
       if(!has_exec) {
-        dut_start();
-        has_exec = true;
-      }
-      for(int i = 0; i < steps; ++i) {
-        dut_clock_step();
-        if(dut_status() == false) {
-          std::cout << "[INFO]: DUT Model running finished" << std::endl;
-          break;
+        if(dut_start()) {
+          has_exec = true;
         }
       }
     }

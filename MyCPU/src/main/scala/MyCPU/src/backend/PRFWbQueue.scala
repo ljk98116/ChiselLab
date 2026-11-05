@@ -39,16 +39,16 @@ class UnitPRFWbQueue[T <: Data](size: Int, gen: T, name: String)(implicit p: Par
     }
 
     def HasRd(x: T): Bool = {
-        if(gen.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).HasRd
-        else if(gen.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).HasRd
-        else if(gen.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).HasRd
+        if(x.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).HasRd
+        else if(x.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).HasRd
+        else if(x.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).HasRd
         return false.B
     }
 
     def pd(x: T): UInt = {
-        if(gen.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).pd
-        else if(gen.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).pd
-        else if(gen.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).pd
+        if(x.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).pd
+        else if(x.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).pd
+        else if(x.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).pd
         return 0.U
     }
 
@@ -57,9 +57,9 @@ class UnitPRFWbQueue[T <: Data](size: Int, gen: T, name: String)(implicit p: Par
     }
 
     def result(x: T): UInt = {
-        if(gen.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).result
-        else if(gen.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).result
-        else if(gen.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).result
+        if(x.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).result
+        else if(x.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).result
+        else if(x.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).result
         return 0.U
     }
 
@@ -68,10 +68,17 @@ class UnitPRFWbQueue[T <: Data](size: Int, gen: T, name: String)(implicit p: Par
         gen.typeName == (new LDUResult).typeName ||
         gen.typeName == (new SysResult).typeName
     ) {
-        val waitQueue = new LargeBank(clock, reset, size, gen, name)    
+        val waitQueue = Module(new LUTRAMImpl(size, gen, name))   
         
+        waitQueue.io.en := !(reset.asBool)
+        waitQueue.io.wen := false.B
+        waitQueue.io.raddr := headPtr
+        waitQueue.io.waddr := 0.U
+        waitQueue.io.wdata := 0.U
+        waitQueue.io.mask := ~(0.U)(gen.getWidth.W)
+
         val deq = WireInit(0.U.asTypeOf(new PRFWriteReq))
-        val item = waitQueue.read(headPtr).asTypeOf(gen)
+        val item = waitQueue.io.rdata.asTypeOf(gen)
 
         deq.valid := valid(item)
         deq.pd := pd(item)
@@ -80,7 +87,7 @@ class UnitPRFWbQueue[T <: Data](size: Int, gen: T, name: String)(implicit p: Par
         deq.result := result(item)
 
         val deqItem = WireInit(0.U.asTypeOf(gen))
-        deqItem := Mux(headPtr =/= tailPtr, waitQueue.read(headPtr).asTypeOf(gen), 0.U.asTypeOf(gen))
+        deqItem := Mux(headPtr =/= tailPtr, item, 0.U.asTypeOf(gen))
 
         io.deq.valid := valid(deqItem)
         io.deq.pd := pd(deqItem)
@@ -88,10 +95,13 @@ class UnitPRFWbQueue[T <: Data](size: Int, gen: T, name: String)(implicit p: Par
         io.deq.rd := rd(deqItem)
         io.deq.result := result(deqItem)
 
-        io.canEnq := tailPtr + 1.U =/= headPtr
+        io.canEnq := (tailPtr + 1.U) =/= headPtr
 
         when(io.canEnq && valid(io.enq)) {
-            waitQueue.write(tailPtr, ~(0.U)(gen.getWidth.W), io.enq.asUInt)
+            waitQueue.io.wen := true.B
+            waitQueue.io.waddr := tailPtr
+            waitQueue.io.wdata := io.enq.asUInt
+            waitQueue.io.mask := ~(0.U)(gen.getWidth.W)
         }
 
         headPtr := Mux(io.flush, 0.U, headPtr + (io.canDeq && headPtr =/= tailPtr))
@@ -208,7 +218,6 @@ class PRFWbQueue(implicit p: Parameters) extends Module {
         alu_wait_queues(q).io.canDeq := canDeqs(idx)
 
         io.alu_stalls(q) := !alu_wait_queues(q).io.canEnq
-        
     }
 
     for(q <- 0 until p(LDU_NUM)) {

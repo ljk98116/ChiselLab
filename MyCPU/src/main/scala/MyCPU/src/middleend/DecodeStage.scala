@@ -10,6 +10,10 @@ import MyCPU.utils._
 
 // generate redirect for direct jump inst if get jump error
 class DecodeStage(implicit p: Parameters) extends Module {
+    val bankNum = p(FETCH_WIDTH)
+    val perBankSize = (p(FTQ_SIZE) + bankNum - 1) / bankNum
+    val ptrWidth = log2Ceil(perBankSize)
+
     val io = IO(new Bundle {
         val flush = Input(Bool())
         val stall = Input(Bool())
@@ -18,6 +22,7 @@ class DecodeStage(implicit p: Parameters) extends Module {
         val if5_inst_i = Input(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
         val if5_instValid_i = Input(Vec(p(FETCH_WIDTH), Bool()))
         val if5_br_pred_info_vec_i = Input(Vec(p(FETCH_WIDTH), new BranchPredInfo))
+        val FTQIds = Input(Vec(p(FETCH_WIDTH), UInt(ptrWidth.W)))
         // to rename stage
         val decodeRes_o = Output(Vec(p(FETCH_WIDTH), new DecodeResultBundle))
         val br_pred_info_vec = Output(Vec(p(FETCH_WIDTH), new BranchPredInfo))
@@ -27,6 +32,7 @@ class DecodeStage(implicit p: Parameters) extends Module {
     val insts = PipeReg(io.if5_inst_i, io.stall, io.flush)
     val instValids = PipeReg(io.if5_instValid_i, io.stall, io.flush)
     val br_pred_info_vec = PipeReg(io.if5_br_pred_info_vec_i, io.stall, io.flush)
+    val FTQIds = PipeReg(io.FTQIds, io.stall, io.flush)
 
     var decodeRes = WireInit(VecInit(
         Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new DecodeResultBundle))
@@ -47,6 +53,7 @@ class DecodeStage(implicit p: Parameters) extends Module {
             decodeRes(i).valid := true.B
             decodeRes(i).pc := pc_vec(i)
             decodeRes(i).imm := 0.U
+            decodeRes(i).FTQId := FTQIds(i)
 
             // printf("pc: %x inst: %x opcode: %b rs1: %d rs2: %d rd: %d\n", pc_vec(i), insts(i), decodeRes(i).opcode, decodeRes(i).rs1, decodeRes(i).rs2, decodeRes(i).rd)
 

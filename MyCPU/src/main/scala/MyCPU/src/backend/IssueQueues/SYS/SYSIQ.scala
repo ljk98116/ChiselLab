@@ -52,7 +52,7 @@ class SYSIQ(implicit p: Parameters) extends Module {
 
         io.sysiq_o(b) := entry
         // io.sysiq_o(b).valid := entry.valid && (b.U === headBankId) && entry.rdy1 && entry.rdy2 && !io.stalls(b)
-        canIssueVec(b) := (!entry.valid && !io.stalls(b)) || (entry.valid && (b.U === headBankId) && entry.rdy1 && entry.rdy2 && !io.stalls(b))
+        canIssueVec(b) := (entry.valid && (b.U === headBankId) && entry.rdy1 && entry.rdy2 && !io.stalls(b))
     }       
 
     val numIssue = PopCount(canIssueVec)

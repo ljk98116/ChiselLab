@@ -32,7 +32,7 @@ class ICache(implicit p: Parameters) extends Module {
         // to memory, axi
         val axi4_master = new AXI4(pa_bits, p(DATA_WIDTH), 4)
         // resp
-        val if2_icacheline_resp = Output(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
+        val if2_icacheline_resp = Output(Vec(p(FETCH_WIDTH), UInt(p(INST_WIDTH).W)))
         val if2_icache_hit = Output(Bool())
         val if2_predecode = Output(Vec(p(FETCH_WIDTH), new ICacheBranchMetaInfo))
         // stall signal

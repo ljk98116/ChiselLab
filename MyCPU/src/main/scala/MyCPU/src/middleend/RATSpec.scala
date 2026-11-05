@@ -50,6 +50,7 @@ class RATSpec(implicit p: Parameters) extends Module {
             RATSpecTable(i).preg := io.commit_refill_write_back.bits(i).preg
             RATSpecTable(i).valid := io.commit_refill_write_back.bits(i).valid
         }
-        io.commit_refill_write_back.ready := true.B
     }
+    io.commit_refill_write_back.ready := io.flush && io.commit_refill_write_back.valid
+    
 }

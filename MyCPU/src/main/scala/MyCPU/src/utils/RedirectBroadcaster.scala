@@ -22,9 +22,12 @@ class RedirectBroadcaster(implicit p: Parameters) extends Module {
     val redirect_output = Output(new CommitUpdateInfo)
     val last_stage_ready = Input(Bool())
     val ready_output = Output(Bool())
+    val last_stage_valid = Input(Bool())
+    val valid_output = Output(Bool())
   })
   // hold as Q
   val redirectReg = RegInit(0.U.asTypeOf(new CommitUpdateInfo))
+  val validReg = RegInit(false.B)
   // hold as D flipflop
   val readyReg = RegInit(false.B)
 
@@ -34,8 +37,16 @@ class RedirectBroadcaster(implicit p: Parameters) extends Module {
     redirectReg := 0.U.asTypeOf(new CommitUpdateInfo)
   }
 
+  when(io.last_stage_valid) {
+    validReg := io.last_stage_valid
+  }
+  .otherwise {
+    validReg := false.B
+  }
+
   readyReg := io.last_stage_ready
 
   io.redirect_output := redirectReg
   io.ready_output := readyReg
+  io.valid_output := validReg
 }

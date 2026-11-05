@@ -33,6 +33,7 @@ class LoadBaseInfo(implicit p: Parameters) extends Bundle {
     val bankId = UInt(bankBits.W)
 }
 
+// when dcache refilled, update status
 class LoadWbQueue(size: Int)(implicit p: Parameters) extends Module {
     val bankNum = p(LDU_NUM)
     val bankBits = log2Ceil(bankNum)
@@ -46,7 +47,7 @@ class LoadWbQueue(size: Int)(implicit p: Parameters) extends Module {
         val mem5_ldu_deqs = Output(Vec(p(LDU_NUM), new LoadWbQueueItem))
         val dcache_refill_resp = Input(new DCacheRefillResp)
         val dcache_way_refill_resp = Input(new ReplacePolicyRefillRespInfo)
-        // val mem5_ldu_wb_stall = Output(Bool())
+        val mem5_ldu_wb_stall = Output(Bool())
     })
 
     val loadBaseInfoBanks = Seq.fill(bankNum)(
@@ -152,6 +153,6 @@ class LoadWbQueue(size: Int)(implicit p: Parameters) extends Module {
     headPtr := headPtr + canDeq.asUInt
     tailPtr := Mux(canEnq, tailPtr + enqCount, tailPtr)
 
-    // io.mem5_ldu_wb_stall := !canDeq
+    io.mem5_ldu_wb_stall := !canDeq
 }
 

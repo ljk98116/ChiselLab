@@ -6,14 +6,14 @@ ARCH=RV64I
 TOP=L1Core
 HOME=/home/ljk/Arch/ChiselLab
 
-ISA_TESTS_DIR=/opt/riscv/target/share/riscv-tests/isa/
-BENCHMARK_TESTS_DIR=/opt/riscv/target/share/riscv-tests/benchmarks/
+ISA_TESTS_DIR=/opt/riscv/target/share/riscv-tests/isa
+BENCHMARK_TESTS_DIR=/opt/riscv/target/share/riscv-tests/benchmarks
 
 CC = g++
 VERILATOR = verilator
 
 # verilator compile speed up
-VERILATOR_FLAGS = --cc -O3 -Wall --x-assign fast --x-initial fast --Wno-lint --timescale "1ns/1ps"
+VERILATOR_FLAGS = --cc -O3 -Wall --x-assign fast --x-initial fast --Wno-lint
 SIMFLAGS = --trace --trace-fst -DSIMFLAG=1
 
 # find all sources
@@ -24,22 +24,24 @@ RTL_SRC = $(V_SRC) $(SV_SRC)
 CXXSRC = $(shell find $(abspath ./$(PROJ)/src/main/resources/csrc/verilator_model/) -name "*.c" -or -name "*.cc" -or -name "*.cpp")
 
 # include path
-INC_PATH = $(HOME)/$(PROJ)/src/main/resources/csrc/verilator_model/include /usr/share/verilator/include/ /usr/share/verilator/include/vltstd
+INC_PATH = $(HOME)/$(PROJ)/src/main/resources/csrc/verilator_model/include \
+/usr/share/verilator/include/ \
+/usr/share/verilator/include/vltstd
 
 # CXXFLAG & LDFLAGS
 # only visible function
 INCFLAGS = $(addprefix -I , $(INC_PATH)) -Ibuild
 SIM_INCFLAGS = $(addprefix -I , $(INC_PATH)) -Ibuild_sim
 
-CXXFLAG = $(INCFLAGS) -DTOP_NAME="\"V$(PROJ)\"" -MMD -MP -pg -DARCH=$(ARCH) -fPIC -shared
-SIM_CXXFLAG = $(SIM_INCFLAGS) -DTOP_NAME="\"V$(PROJ)\"" -MMD -MP -pg -DARCH=$(ARCH) -fPIC -shared -DSIMFLAG=1
+CXXFLAG = $(INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -MMD -MP -pg -DARCH=$(ARCH) -fPIC -shared
+SIM_CXXFLAG = $(SIM_INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -MMD -MP -pg -DARCH=$(ARCH) -fPIC -shared -DSIMFLAG=1
 
 CXXFLAG := $(addprefix -CFLAGS , $(CXXFLAG))
 SIM_CXXFLAG := $(addprefix -CFLAGS , $(SIM_CXXFLAG))
 
 VERILATOR_FLAGS += -I$(PROJ)/src/resources/
 
-LDFLAGS = -lpthread -lz
+LDFLAGS = -lpthread -lz -llz4
 
 OBJ_DIR = build
 VERILATOR_CSRC = $(wildcard $(OBJ_DIR)/*.cpp)
@@ -47,10 +49,13 @@ VERILATOR_CSRC = $(wildcard $(OBJ_DIR)/*.cpp)
 SIM_OBJ_DIR = build_sim
 VERILATOR_SIM_CSRC = $(wildcard $(SIM_OBJ_DIR)/*.cpp)
 
-TARGET = $(HOME)/$(OBJ_DIR)/lib$(PROJ).so
-SIM_TARGET = $(HOME)/$(SIM_OBJ_DIR)/lib$(PROJ)_sim.so
+TARGET = $(HOME)/$(OBJ_DIR)/lib$(TOP).so
+SIM_TARGET = $(HOME)/$(SIM_OBJ_DIR)/lib$(TOP)_sim.so
 
 EMU_TARGET = $(HOME)/apps/emu_main
+
+ISA_TEST_DIR = /opt/riscv/target/share/riscv-tests/isa/
+BENCHMARK_TEST_DIR = /opt/riscv/target/share/riscv-tests/benchmark/
 
 # firtool path
 export PATH:=./firtool-1.43.0/bin:$(PATH)
@@ -81,7 +86,7 @@ test:
 cpp: $(RTL_SRC) $(CXXSRC)
 	@rm -rf $(OBJ_DIR)
 	@mkdir $(OBJ_DIR)
-	$(VERILATOR) $(VERILATOR_FLAGS) $(CXXFLAG) \
+	$(VERILATOR) $(VERILATOR_FLAGS) $(CXXFLAG) -LDFLAGS "-llz4" \
 	$(RTL_SRC) $(CXXSRC) \
 	--top $(TOP) \
 	--Mdir $(OBJ_DIR)
@@ -90,16 +95,16 @@ cpp: $(RTL_SRC) $(CXXSRC)
 sim_cpp: $(RTL_SRC) $(CXXSRC)
 	@rm -rf $(SIM_OBJ_DIR)
 	@mkdir $(SIM_OBJ_DIR)
-	$(VERILATOR) $(VERILATOR_FLAGS) $(SIM_CXXFLAG) $(SIMFLAGS) \
+	$(VERILATOR) $(VERILATOR_FLAGS) $(SIM_CXXFLAG) $(SIMFLAGS) -LDFLAGS "-llz4" \
 	$(RTL_SRC) $(CXXSRC) \
 	--top $(TOP) \
 	--Mdir $(SIM_OBJ_DIR)
 
 $(TARGET): cpp
-	cd $(OBJ_DIR) && make -f V$(PROJ).mk && ar -x libV$(PROJ).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
+	cd $(OBJ_DIR) && make -f V$(TOP).mk && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
 
 $(SIM_TARGET): sim_cpp
-	cd $(SIM_OBJ_DIR) && make -f V$(PROJ).mk && ar -x libV$(PROJ).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
+	cd $(SIM_OBJ_DIR) && make -f V$(TOP).mk && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
 
 .PHONY: clean
 clean:
@@ -124,8 +129,14 @@ run_coremark_spike: $(EMU_TARGET) spike
 	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -f $(HOME)/apps/riscv-coremark/coremark.bare.riscv
 
 # use spike disasm to see the disasm result
-run_coremark_dut: $(EMU_TARGET) $(TARGET)
+run_coremark_dut: $(EMU_TARGET)
 	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(TARGET) -f $(HOME)/apps/riscv-coremark/coremark.bare.riscv
 
-run_coremark_diff: $(EMU_TARGET) $(SIM_TARGET) spike
+run_coremark_diff: $(EMU_TARGET) spike
 	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(HOME)/apps/riscv-coremark/coremark.bare.riscv -t
+
+run_isa_diff:
+	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(ISA_TEST_DIR)/$(ISA_APP)
+
+run_benchmark_diff:
+	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(BENCHMARK_TEST_DIR)/$(BENCHMARK_APP)

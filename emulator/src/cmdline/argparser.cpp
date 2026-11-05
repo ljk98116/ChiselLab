@@ -13,6 +13,7 @@
 #include <utils/elf_loader.hpp>
 
 namespace emulator {
+  std::string dut_model_path;
 
   static struct option long_options[] = {
     {"program", required_argument, 0, 'f'}, // --program=<program name>
@@ -84,14 +85,10 @@ namespace emulator {
     return true;
   }
 
-  bool ArgParser::init_dut_model(const std::string& dut_model_path) {
-    if(dut_model_path.find("MyCPU") != std::string::npos) {
-      char *p = new char[dut_model_path.size()];
-      strcpy(p, dut_model_path.c_str());
-      char *argv[2] = {"emu_main", p};
-      bool ret = dut_init(2, argv);
-      delete [] p;
-      return ret;
+  bool ArgParser::init_dut_model(const std::string& dut_model_path_) {
+    if(dut_model_path_.find("L1Core") != std::string::npos) {
+      dut_model_path = dut_model_path_;
+      return true;
     }
     return false;
   }
@@ -101,18 +98,6 @@ namespace emulator {
     if(!elf_loader::load_elf(program_path)) {
       return false;
     }
-    // initialize dut cpu mem state
-    if(!dut_init_memory(dut_memory.data(), dut_memory.size())) {
-      std::cout << "[FATAL]: init dut memory failed, size is " << dut_memory.size() << std::endl;
-      return false;
-    }
-    uint64_t first_inst = 0;
-    if(!read_dut_mem(0x80000000, 4, (uint8_t*)&first_inst)) {
-      std::cout << "[FATAL]: read dut memory failed at 0x80000000" << std::endl;
-      return false;
-    }
-    std::cout << "Dut First Instruction: " << "0x" << std::hex << 
-      first_inst << " " << std::dec << spike_disasm(first_inst) << std::endl;
     return true;
   }
 
@@ -186,7 +171,6 @@ namespace emulator {
         emu_state_ = State::HALTED;
         return;      
       }
-      std::cout << "init dut model done" << std::endl;
       if(!init_dut_program(program_path) && emu_mode_ == Mode::DIFF_TEST) {
         std::cout << "[FATAL]: init dutmodel program failed, path is " << program_path << std::endl;
         emu_state_ = State::HALTED;

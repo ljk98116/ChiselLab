@@ -9,7 +9,7 @@
 #define VISABLE __attribute__((visibility("default")))
 
 extern "C" {
-  VISABLE bool dut_init(int argc, char *argv[]);
+  VISABLE bool dut_init(int argc, const char *argv[]);
   VISABLE bool dut_init_memory(unsigned char *content, size_t size);
   VISABLE bool dut_deinit();
   VISABLE bool get_dut_pc(int hart_id, unsigned long long pcs[], int& commit_num);
@@ -18,7 +18,7 @@ extern "C" {
   VISABLE bool read_dut_mem(unsigned long long va, uint64_t num, uint8_t *value);
   VISABLE bool get_dut_rat(int hart_id, std::unordered_map<size_t, unsigned long long> &dut_rat);
   VISABLE bool dut_clock_step();
-  VISABLE bool dut_get_sram_content(int hart_id, const std::string& name, std::vector<unsigned long long>& sram);
+  VISABLE bool get_dut_commit_infos(int hart_id, size_t& commit_num, unsigned long long commit_pcs[]);
 }
 
 #endif

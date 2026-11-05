@@ -15,16 +15,14 @@ object PipeReg {
         stall: Bool = false.B,
         flush: Bool = false.B
     ): T = {
-        val reg = RegInit(0.U(data.getWidth.W))
+        // 用 0.U.asTypeOf(data) 做类型化初值，别用 getWidth
+        val init = 0.U.asTypeOf(data)
+        val reg  = RegInit(init)
         when(flush) {
-            reg := 0.U
+            reg := init
         }.elsewhen(!stall) {
-            reg := data.asUInt
+            reg := data           // aggregate 直接赋值，不要走 asUInt
         }
-
-        // 关键：用 Wire 承接 asTypeOf 的结果，返回可写的 Wire
-        val out = Wire(data.cloneType)
-        out := reg.asTypeOf(data.cloneType)
-        out
+        reg                       // 直接返回 reg，不要 Wire
     }
 }

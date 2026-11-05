@@ -38,26 +38,30 @@ class BackEnd(implicit p: Parameters) extends Module {
         val freeRobIdBufferUpdate = Output(Vec(p(FETCH_WIDTH), new ROBFreeIdWriteReq))
         val robHeadPtr = Output(UInt(p(ROBID_WIDTH).W))
         val robTailPtr = Output(UInt(p(ROBID_WIDTH).W))
+        val aluResult = Output(Vec(p(ALU_NUM), new ALUResult))
         // from middle end
         val dispatch1_uops = Input(Vec(p(FETCH_WIDTH), new uOp))
         val inorder_locs = Output(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
         // dcache
         val mem0_bank_reqs = Output(Vec(bankNum, new DCacheReq))
-        val mem4_ldu_wb_stall = Input(Bool())
-        val mem4_stu_wb_stall = Input(Bool())
         val dcache_refill_resp = Input(new DCacheRefillResp)
         val dcache_way_refill_resp = Input(new ReplacePolicyRefillRespInfo)
         // from dcache
         val mem3_dcache_hitInfos = Input(Vec(bankNum, new DCacheHitInfo))
-        // to dcache wb queue
-        val mem4_wb_enqs = Output(Vec(p(STU_NUM), new DCacheWriteBackReq))
+        // to dcache wr queue
+        val dcache_wr_enq_ready = Input(Bool())
+        val mem5_wr_enqs = Output(Vec(p(STU_NUM), new DCacheWriteReq))
         val storeBufferDeqEnables = Input(Vec(p(STU_NUM), Bool()))
         val storeBufferDeqs = Output(Vec(p(STU_NUM), new AGUResult))
+        // to dtlb
+        val mem1_dtlb_reqs = Output(Vec(bankNum, new DTLBReqInfo))
         // stall from dtlb and mshr
         val mem2_dtlb_miss_infos = Input(Vec(bankNum, new DTLBMissInfo))
         val mem3_mshr_stall = Input(Bool())
         // load / store reached rob top / rob
         val load_raw_harvards = DecoupledIO(new LoadRAWHarvardInfo)
+        // to middleend
+        val ftq_release_reqs = DecoupledIO(Vec(p(FETCH_WIDTH), new FTQReleaseReq))
     })
 
     val issueStages = Module(new IssueStages)
@@ -120,12 +124,29 @@ class BackEnd(implicit p: Parameters) extends Module {
     regReadStage.io.divReadyVec := exStage.io.divReadyVec
     regReadStage.io.remReadyVec := exStage.io.remReadyVec
 
-    regReadStage.io.alu_stalls := prf.io.stall_wb1_alus
-    regReadStage.io.ldu_stalls := prf.io.stall_wb1_ldus
-    regReadStage.io.sys_stalls := prf.io.stall_wb1_sys
-    regReadStage.io.mult_stalls := prf.io.stall_wb1_mult
-    regReadStage.io.div_stalls := prf.io.stall_wb1_div
-    regReadStage.io.rem_stalls := prf.io.stall_wb1_rem
+    regReadStage.io.alu_stalls := VecInit((0 until p(ALU_NUM)).map(i =>
+        prf.io.stall_wb1_alus(i) || rob.io.alu_stalls(i)
+    ))
+        
+    regReadStage.io.ldu_stalls := VecInit((0 until p(LDU_NUM)).map(i =>
+        prf.io.stall_wb1_ldus(i) || rob.io.ldu_stalls(i)
+    ))
+
+    regReadStage.io.sys_stalls := VecInit((0 until p(SYS_ALU_NUM)).map(i =>
+        prf.io.stall_wb1_sys(i) || rob.io.sys_stalls(i)
+    ))
+
+    regReadStage.io.mult_stalls := VecInit((0 until p(MULT_NUM)).map(i =>
+        prf.io.stall_wb1_mults(i) || rob.io.mult_stalls(i)
+    ))
+
+    regReadStage.io.div_stalls := VecInit((0 until p(DIV_NUM)).map(i =>
+        prf.io.stall_wb1_divs(i) || rob.io.div_stalls(i)
+    ))
+
+    regReadStage.io.rem_stalls := VecInit((0 until p(DIV_NUM)).map(i =>
+        prf.io.stall_wb1_rems(i) || rob.io.rem_stalls(i)
+    ))
 
     regReadStage.io.mem0_ld_bank_conflict_stalls := memStages.io.mem0_ld_bankconflict_stalls
     regReadStage.io.mem0_st_bank_conflict_stalls := memStages.io.mem0_st_bankconflict_stalls
@@ -165,11 +186,14 @@ class BackEnd(implicit p: Parameters) extends Module {
 
     memStages.io.mem0_loadBufferCanEnq := loadBuffer.io.mem0_loadBufferCanEnq
 
-    memStages.io.mem4_ldu_wb_stall := io.mem4_ldu_wb_stall
-    memStages.io.mem4_stu_wb_stall := io.mem4_stu_wb_stall
+    memStages.io.mem5_ldu_wb_stall := loadWbQueue.io.mem5_ldu_wb_stall
+    memStages.io.mem5_stu_wb_stall := storeWbQueue.io.mem5_stu_wb_stall
+
     io.mem0_bank_reqs := memStages.io.mem0_bank_reqs
     memStages.io.mem3_dcache_hitInfos := io.mem3_dcache_hitInfos
-    io.mem4_wb_enqs := memStages.io.mem4_wb_enqs
+    io.mem5_wr_enqs := memStages.io.mem5_wr_enqs
+    memStages.io.dcache_wr_enq_ready := io.dcache_wr_enq_ready
+    io.mem1_dtlb_reqs := memStages.io.mem1_dtlb_reqs
 
     memStages.io.mem2_dtlb_miss_infos := io.mem2_dtlb_miss_infos
     memStages.io.mem3_mshr_stall := io.mem3_mshr_stall
@@ -205,6 +229,7 @@ class BackEnd(implicit p: Parameters) extends Module {
     memStages.io.mem5_stu_deqs := storeWbQueue.io.mem5_stu_deqs
     storeWbQueue.io.dcache_refill_resp := io.dcache_refill_resp
     storeWbQueue.io.dcache_way_refill_resp := io.dcache_way_refill_resp
+    storeWbQueue.io.dcache_wr_enq_ready := io.dcache_wr_enq_ready
 
     // load wb queue io
     loadWbQueue.io.flush := rob.io.commit_redirect.valid
@@ -260,5 +285,13 @@ class BackEnd(implicit p: Parameters) extends Module {
     ratCommit.io.flush := rob.io.commit_redirect.valid
     ratCommit.io.rd_rat_write_req := rob.io.rat_commit_update
 
-    io.commit_refill_write_back <> ratCommit.io.commit_refill_write_back
+    io.commit_refill_write_back.bits := ratCommit.io.commit_refill_write_back.bits
+    io.commit_refill_write_back.valid := ratCommit.io.commit_refill_write_back.valid
+    ratCommit.io.commit_refill_write_back.ready := io.commit_refill_write_back.ready
+
+    io.ftq_release_reqs.bits := rob.io.ftq_release_reqs.bits
+    io.ftq_release_reqs.valid := rob.io.ftq_release_reqs.valid
+    rob.io.ftq_release_reqs.ready := io.ftq_release_reqs.ready
+
+    io.aluResult := exStage.io.aluResult
 }

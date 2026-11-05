@@ -32,12 +32,22 @@ class MultiPortQueueNWNR[T <: Bundle with HasValid](size: Int, nPorts: Int, gen:
     val used = tailPtr - headPtr
     val free = size.U - used
 
-    val banks = Seq.fill(nPorts) {
-        new LargeBank(clock, reset, perBankSize, gen)
+    val banks = Seq.tabulate(nPorts) {
+        b => Module(new LUTRAMImpl(perBankSize, gen, name + "_" + b.toString()))
     }
 
     io.enqReady := used + writeCount <= size.U
     io.deqReady := free + readCount <= size.U
+
+    for(i <- 0 until nPorts) {
+        banks(i).io.wen := false.B
+        banks(i).io.waddr := 0.U
+        banks(i).io.mask := ~(0.U)(gen.getWidth.W)
+        banks(i).io.wdata := 0.U
+
+        banks(i).io.en := !(reset.asBool)
+        banks(i).io.raddr := 0.U
+    }
 
     for(i <- 0 until nPorts) {
         val wr_index = tailPtr + i.U
@@ -45,15 +55,18 @@ class MultiPortQueueNWNR[T <: Bundle with HasValid](size: Int, nPorts: Int, gen:
         val wr_row = wr_index(ptrWidth - 1, bankBits)
 
         for(b <- 0 until nPorts) {
-            when(b.U === wr_bank && io.enqReady && io.enqValid(i)) {
-                banks(b).write(
-                    wr_row, ~(0.U), io.enq(i).asUInt
-                )            
+            when(b.U === wr_bank && io.enqReady && io.enqValid(i)) {   
+                banks(b).io.wen := true.B
+                banks(b).io.waddr := wr_row
+                banks(b).io.mask := ~(0.U)(io.enq(i).asUInt.getWidth.W)
+                banks(b).io.wdata := io.enq(i).asUInt
             }
         }
     }
 
-    val readVec = Wire(Vec(nPorts, gen))
+    val readVec = WireInit(VecInit(
+        Seq.fill(nPorts)(0.U.asTypeOf(gen))
+    ))
 
     for(i <- 0 until nPorts) {
         val rd_index = headPtr + i.U
@@ -62,7 +75,8 @@ class MultiPortQueueNWNR[T <: Bundle with HasValid](size: Int, nPorts: Int, gen:
 
         for(b <- 0 until nPorts) {
             when(b.U === rd_bank && io.deqReady && io.deqValid(i)) {
-                readVec(i) := banks(b).read(rd_row)
+                banks(b).io.raddr := rd_row
+                readVec(i) := banks(b).io.rdata.asTypeOf(gen)
             }
         }
     }

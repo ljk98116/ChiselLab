@@ -397,12 +397,12 @@ class FrontEndBranchPredTest extends AnyFreeSpec with ChiselScalatestTester {
 
       while (cycle < maxCycles) {
         // ── 默认信号 ──
-        dut.io.commit_redirect.flush.poke(false.B)
-        dut.io.commit_redirect.flush_pc.poke(0.U)
-        dut.io.commit_redirect.isCall.poke(false.B)
-        dut.io.commit_redirect.isReturn.poke(false.B)
-        dut.io.commit_redirect.pc.poke(0.U)
-        dut.io.commit_redirect.rasTopPtr.poke(0.U)
+        dut.io.commit_redirect.bits.flush.poke(false.B)
+        dut.io.commit_redirect.bits.flush_pc.poke(0.U)
+        dut.io.commit_redirect.bits.isCall.poke(false.B)
+        dut.io.commit_redirect.bits.isReturn.poke(false.B)
+        dut.io.commit_redirect.bits.pc.poke(0.U)
+        dut.io.commit_redirect.bits.rasTopPtr.poke(0.U)
 
         dut.io.icache_stall_req.poke(false.B)
         dut.io.stall_from_backpipe.poke(false.B)
@@ -454,20 +454,22 @@ class FrontEndBranchPredTest extends AnyFreeSpec with ChiselScalatestTester {
 
         // ── 清空 update 端口 ──
         for (i <- 0 until fetchWidth) {
-          dut.io.wb1_predictor_update(i).valid.poke(false.B)
-          dut.io.wb1_predictor_update(i).counter.poke(0.U)
-          dut.io.wb1_predictor_update(i).ghist.poke(0.U)
-          dut.io.wb1_predictor_update(i).lhist.poke(0.U)
-          dut.io.wb1_predictor_update(i).misPred.poke(false.B)
-          dut.io.wb1_predictor_update(i).pc.poke(0.U)
-          dut.io.wb1_predictor_update(i).taken.poke(false.B)
-          dut.io.wb1_predictor_update(i).isCond.poke(false.B)
+          dut.io.wb1_predictor_update.valid.poke(false.B)
+          dut.io.wb1_predictor_update.bits(i).valid.poke(false.B)
+          dut.io.wb1_predictor_update.bits(i).counter.poke(0.U)
+          dut.io.wb1_predictor_update.bits(i).ghist.poke(0.U)
+          dut.io.wb1_predictor_update.bits(i).lhist.poke(0.U)
+          dut.io.wb1_predictor_update.bits(i).misPred.poke(false.B)
+          dut.io.wb1_predictor_update.bits(i).pc.poke(0.U)
+          dut.io.wb1_predictor_update.bits(i).taken.poke(false.B)
+          dut.io.wb1_predictor_update.bits(i).isCond.poke(false.B)
 
-          dut.io.wb1_l1_btb_update(i).valid.poke(false.B)
-          dut.io.wb1_l1_btb_update(i).pc.poke(0.U)
-          dut.io.wb1_l1_btb_update(i).isCall.poke(false.B)
-          dut.io.wb1_l1_btb_update(i).isReturn.poke(false.B)
-          dut.io.wb1_l1_btb_update(i).target.poke(0.U)
+          dut.io.wb1_l1_btb_update.bits(i).valid.poke(false.B)
+          dut.io.wb1_l1_btb_update.bits(i).pc.poke(0.U)
+          dut.io.wb1_l1_btb_update.bits(i).isCall.poke(false.B)
+          dut.io.wb1_l1_btb_update.bits(i).isReturn.poke(false.B)
+          dut.io.wb1_l1_btb_update.bits(i).target.poke(0.U)
+          dut.io.wb1_l1_btb_update.valid := false.B
         }
 
         var commit_redirect = false
@@ -508,28 +510,31 @@ class FrontEndBranchPredTest extends AnyFreeSpec with ChiselScalatestTester {
             recordSeg(tag, !misPred)
 
             // ── 反馈给 DUT ──
-            dut.io.wb1_predictor_update(i).valid.poke(realIsBranch.B)
-            dut.io.wb1_predictor_update(i).counter.poke(if5_preds(i).counter)
-            dut.io.wb1_predictor_update(i).ghist.poke(if5_preds(i).ghist)
-            dut.io.wb1_predictor_update(i).lhist.poke(if5_preds(i).lhist)
-            dut.io.wb1_predictor_update(i).misPred.poke(misPred.B)
-            dut.io.wb1_predictor_update(i).pc.poke(if5_pc.U)
-            dut.io.wb1_predictor_update(i).taken.poke(realTaken.B)
-            dut.io.wb1_predictor_update(i).isCond.poke(if5_condJump.B)
+            dut.io.wb1_predictor_update.valid.poke(realIsBranch.B)
+            dut.io.wb1_predictor_update.bits(i).valid.poke(realIsBranch.B)
+            dut.io.wb1_predictor_update.bits(i).counter.poke(if5_preds(i).counter)
+            dut.io.wb1_predictor_update.bits(i).ghist.poke(if5_preds(i).ghist)
+            dut.io.wb1_predictor_update.bits(i).lhist.poke(if5_preds(i).lhist)
+            dut.io.wb1_predictor_update.bits(i).misPred.poke(misPred.B)
+            dut.io.wb1_predictor_update.bits(i).pc.poke(if5_pc.U)
+            dut.io.wb1_predictor_update.bits(i).taken.poke(realTaken.B)
+            dut.io.wb1_predictor_update.bits(i).isCond.poke(if5_condJump.B)
 
-            dut.io.wb1_l1_btb_update(i).valid.poke(realIsBranch.B)
-            dut.io.wb1_l1_btb_update(i).pc.poke(if5_pc.U)
-            dut.io.wb1_l1_btb_update(i).isCall.poke(realIsCall.B)
-            dut.io.wb1_l1_btb_update(i).isReturn.poke(realIsReturn.B)
-            dut.io.wb1_l1_btb_update(i).target.poke(realTarget.U)
+            dut.io.wb1_l1_btb_update.valid.poke(realIsBranch.B)
+            dut.io.wb1_l1_btb_update.bits(i).valid.poke(realIsBranch.B)
+            dut.io.wb1_l1_btb_update.bits(i).pc.poke(if5_pc.U)
+            dut.io.wb1_l1_btb_update.bits(i).isCall.poke(realIsCall.B)
+            dut.io.wb1_l1_btb_update.bits(i).isReturn.poke(realIsReturn.B)
+            dut.io.wb1_l1_btb_update.bits(i).target.poke(realTarget.U)
 
             if (misPred && !commit_redirect) {
-              dut.io.commit_redirect.flush.poke(true.B)
-              dut.io.commit_redirect.flush_pc.poke(realTarget.U)
-              dut.io.commit_redirect.isCall.poke(realIsCall.B)
-              dut.io.commit_redirect.isReturn.poke(realIsReturn.B)
-              dut.io.commit_redirect.pc.poke(if5_pc.U)
-              dut.io.commit_redirect.rasTopPtr.poke(rasTopPtr.U)
+              dut.io.commit_redirect.valid.poke(true.B)
+              dut.io.commit_redirect.bits.flush.poke(true.B)
+              dut.io.commit_redirect.bits.flush_pc.poke(realTarget.U)
+              dut.io.commit_redirect.bits.isCall.poke(realIsCall.B)
+              dut.io.commit_redirect.bits.isReturn.poke(realIsReturn.B)
+              dut.io.commit_redirect.bits.pc.poke(if5_pc.U)
+              dut.io.commit_redirect.bits.rasTopPtr.poke(rasTopPtr.U)
               commit_redirect = true
             }
             println(f"[pred] pc=0x$if5_pc%08x predT=$predTaken realT=$realTaken " +
@@ -538,20 +543,22 @@ class FrontEndBranchPredTest extends AnyFreeSpec with ChiselScalatestTester {
           }
           else {
             // ── 反馈给 DUT ──
-            dut.io.wb1_predictor_update(i).valid.poke(false.B)
-            dut.io.wb1_predictor_update(i).counter.poke(if5_preds(i).counter)
-            dut.io.wb1_predictor_update(i).ghist.poke(if5_preds(i).ghist)
-            dut.io.wb1_predictor_update(i).lhist.poke(if5_preds(i).lhist)
-            dut.io.wb1_predictor_update(i).misPred.poke(false.B)
-            dut.io.wb1_predictor_update(i).pc.poke(if5_pc.U)
-            dut.io.wb1_predictor_update(i).taken.poke(false.B)
-            dut.io.wb1_predictor_update(i).isCond.poke(false.B)
+            dut.io.wb1_predictor_update.valid.poke(false.B)
+            dut.io.wb1_predictor_update.bits(i).valid.poke(false.B)
+            dut.io.wb1_predictor_update.bits(i).counter.poke(if5_preds(i).counter)
+            dut.io.wb1_predictor_update.bits(i).ghist.poke(if5_preds(i).ghist)
+            dut.io.wb1_predictor_update.bits(i).lhist.poke(if5_preds(i).lhist)
+            dut.io.wb1_predictor_update.bits(i).misPred.poke(false.B)
+            dut.io.wb1_predictor_update.bits(i).pc.poke(if5_pc.U)
+            dut.io.wb1_predictor_update.bits(i).taken.poke(false.B)
+            dut.io.wb1_predictor_update.bits(i).isCond.poke(false.B)
 
-            dut.io.wb1_l1_btb_update(i).valid.poke(false.B)
-            dut.io.wb1_l1_btb_update(i).pc.poke(if5_pc.U)
-            dut.io.wb1_l1_btb_update(i).isCall.poke(false.B)
-            dut.io.wb1_l1_btb_update(i).isReturn.poke(false.B)
-            dut.io.wb1_l1_btb_update(i).target.poke(0.U)            
+            dut.io.wb1_l1_btb_update.bits(i).valid.poke(false.B)
+            dut.io.wb1_l1_btb_update.bits(i).pc.poke(if5_pc.U)
+            dut.io.wb1_l1_btb_update.bits(i).isCall.poke(false.B)
+            dut.io.wb1_l1_btb_update.bits(i).isReturn.poke(false.B)
+            dut.io.wb1_l1_btb_update.bits(i).target.poke(0.U) 
+            dut.io.wb1_l1_btb_update.valid := false.B           
           }
         }
 
@@ -561,7 +568,6 @@ class FrontEndBranchPredTest extends AnyFreeSpec with ChiselScalatestTester {
           println(s"[cycle=$cycle] RAS push=${dut.io.pushCount.peek().litValue}, pop=${dut.io.popCount.peek().litValue}")
         }
 
-        dut.io.refGHR.poke(golden.GHR().U)
         dut.clock.step(1)
 
         if0_pcVec   = dut.io.if0_itlb_req.peek().map(_.addr)

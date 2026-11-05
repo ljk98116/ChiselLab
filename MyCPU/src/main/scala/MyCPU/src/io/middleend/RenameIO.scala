@@ -7,6 +7,10 @@ import MyCPU.config._
 import org.chipsalliance.cde.config._
 
 class uOp(implicit p: Parameters) extends Bundle with HasValid {
+    val bankNum = p(FETCH_WIDTH)
+    val perBankSize = (p(FTQ_SIZE) + bankNum - 1) / bankNum
+    val ptrWidth = log2Ceil(perBankSize)
+
     val valid = Bool()
     val pc = UInt(p(ADDR_WIDTH).W)
     val imm = UInt(p(DATA_WIDTH).W)
@@ -29,6 +33,7 @@ class uOp(implicit p: Parameters) extends Bundle with HasValid {
     val LDSpecExec = Vec(p(SLOT_NUM), Bool())
     val blockStIds = Vec(p(SLOT_NUM), UInt(p(ROBID_WIDTH).W))
     val branchPredInfo = new BranchPredInfo
+    val FTQId = UInt(ptrWidth.W)
 }
 
 class CheckPointInfo(implicit p: Parameters) extends Bundle with HasValid { 

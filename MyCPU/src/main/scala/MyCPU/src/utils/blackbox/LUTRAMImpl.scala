@@ -7,8 +7,13 @@ import org.chipsalliance.cde.config._
 import MyCPU.config._
 import MyCPU.io._
 
-case class internal_lutram_impl(lutram_name: String, idx_width: Int, data_width: Int) extends ExtModule (
-  Map("name" -> lutram_name, "idx_width" -> idx_width, "data_width" -> data_width)
+case class internal_lutram_impl(lutram_name: String, depth: Int, idx_width: Int, data_width: Int) extends ExtModule (
+  Map(
+    "name" -> lutram_name, 
+    "depth" -> depth,
+    "idx_width" -> idx_width, 
+    "data_width" -> data_width
+)
 ) {
 
   val io = IO(new Bundle {
@@ -40,7 +45,7 @@ class LUTRAMImpl[T <: Data](depth: Int, gen: T, name: String = "") extends Modul
     val rdata = Output(UInt(data_width.W))
   })
 
-  val impl = Module(new internal_lutram_impl(name, idx_width, data_width))
+  val impl = Module(new internal_lutram_impl(name, depth, idx_width, data_width))
 
   impl.io.clock := clock
   impl.io.reset := reset

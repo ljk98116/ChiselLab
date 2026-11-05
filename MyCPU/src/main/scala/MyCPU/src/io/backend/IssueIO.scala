@@ -7,6 +7,10 @@ import MyCPU.config._
 import org.chipsalliance.cde.config._
 
 class ALUIQEntry(implicit p: Parameters) extends Bundle with HasValid {
+    val bankNum = p(FETCH_WIDTH)
+    val perBankSize = (p(FTQ_SIZE) + bankNum - 1) / bankNum
+    val ptrWidth = log2Ceil(perBankSize)
+
     val valid = Bool()
     val pc = UInt(p(ADDR_WIDTH).W)
     val imm = UInt(p(DATA_WIDTH).W)
@@ -27,6 +31,7 @@ class ALUIQEntry(implicit p: Parameters) extends Bundle with HasValid {
     val rdy1 = Bool()
     val rdy2 = Bool()
     val robLoc = UInt(p(ROBID_WIDTH).W)
+    val FTQId = UInt(ptrWidth.W)
 }
 
 class SYSIQEntry(implicit p: Parameters) extends ALUIQEntry

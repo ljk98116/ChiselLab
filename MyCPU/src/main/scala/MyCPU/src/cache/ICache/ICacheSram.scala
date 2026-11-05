@@ -35,7 +35,7 @@ class ICacheSram(implicit p: Parameters) extends Module {
         // to replace policy module
         val icacheRefillUpdate = Output(new ICacheReplacePolicyRefillUpdateInfo)
         // resp
-        val if2_icacheline_resp = Output(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
+        val if2_icacheline_resp = Output(Vec(p(FETCH_WIDTH), UInt(p(INST_WIDTH).W)))
         val if2_icache_hit = Output(Bool())
         val if2_predecode = Output(Vec(p(FETCH_WIDTH), new ICacheBranchMetaInfo))
         // stall signal
@@ -50,7 +50,7 @@ class ICacheSram(implicit p: Parameters) extends Module {
 
     val metaInfoMem = Seq.tabulate(p(L1CacheWayNum))(
         index => {
-            new LargeSyncBank(clock, reset, 1 << p(L1CacheWayNum), Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo), "icache_meta_info_mem_way" + index.toString)
+            Module(new SRAMImpl(1 << p(L1CacheWayNum), p(ICacheIndexBits), Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo), "icache_meta_info_mem_way" + index.toString))
         }
     )
 
@@ -58,15 +58,15 @@ class ICacheSram(implicit p: Parameters) extends Module {
     val tagVMem = Seq.tabulate(p(L1CacheWayNum))(
         index => {
             // 256x34
-            new LargeSyncBank(clock, reset, (1 << p(ICacheIndexBits)), UInt((p(ICacheTagBits) + 1).W), "icache_tag_mem_way" + index.toString)
+            Module(new SRAMImpl((1 << p(ICacheIndexBits)), p(ICacheIndexBits), UInt((p(ICacheTagBits) + 1).W), "icache_tag_mem_way" + index.toString))
         }
     )
 
-    val cacheLineWidth = p(L1CacheLineLength) * p(DATA_WIDTH)
+    val cacheLineWidth = p(L1CacheLineLength) * p(INST_WIDTH)
     val dataMem = Seq.tabulate(p(L1CacheWayNum))(
         index => {
             // 256x32x4B
-            new LargeSyncBank(clock, reset, (1 << p(ICacheIndexBits)), UInt((cacheLineWidth).W), "icache_data_mem_way" + index.toString)
+            Module(new SRAMImpl((1 << p(ICacheIndexBits)), p(ICacheIndexBits), UInt((cacheLineWidth).W), "icache_data_mem_way" + index.toString))
         }        
     )
 
@@ -90,46 +90,61 @@ class ICacheSram(implicit p: Parameters) extends Module {
     ))
 
     for(i <- 0 until p(L1CacheWayNum)) {
-        when(io.icache_refill_resp.valid && io.icacheReplaceRefillResp.way === i.U) {
-            tagVMem(i).write(
-                io.icache_refill_resp.pa.bits(
-                    p(ICacheIndexBits) + p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1,
-                    p(L1CacheOffsetBits) + p(FETCH_OFFSET)           
-                ),
-                ~(0.U),
-                Cat(true.B, io.icache_refill_resp.pa.GetPPN)
-            )
-        }
-        if1_tagV_rdata(i) := tagVMem(i).read(
-            Mux(io.if0_icache_req.valid, io.if0_icache_req.index, 0.U)
-        )
+        tagVMem(i).io.en := !(reset.asBool)
+        tagVMem(i).io.raddr := Mux(io.if0_icache_req.valid, io.if0_icache_req.index, 0.U)
+        tagVMem(i).io.wen := false.B
+        tagVMem(i).io.waddr := 0.U
+        tagVMem(i).io.wdata := 0.U
+        tagVMem(i).io.mask := ~(0.U)((p(ICacheTagBits) + 1).W)
 
         when(io.icache_refill_resp.valid && io.icacheReplaceRefillResp.way === i.U) {
-            dataMem(i).write(
-                io.icache_refill_resp.pa.bits(
+            tagVMem(i).io.wen := true.B
+            tagVMem(i).io.waddr := io.icache_refill_resp.pa.bits(
                     p(ICacheIndexBits) + p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1,
                     p(L1CacheOffsetBits) + p(FETCH_OFFSET)           
-                ),
-                ~(0.U),
-                io.icache_refill_resp.data.asUInt
-            )
-            metaInfoMem(i).write(
-                io.icache_refill_resp.pa.bits(
-                    p(ICacheIndexBits) + p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1,
-                    p(L1CacheOffsetBits) + p(FETCH_OFFSET)           
-                ),
-                ~(0.U),
-                predecoder.io.icacheBranchMetaInfo.asUInt
-            )
+                )
+            tagVMem(i).io.wdata := Cat(true.B, io.icache_refill_resp.pa.GetPPN)
+            tagVMem(i).io.mask := ~(0.U)((p(ICacheTagBits) + 1).W)
         }
 
-        if1_rdata(i) := dataMem(i).read(
-            Mux(io.if0_icache_req.valid, io.if0_icache_req.index, 0.U)
-        ).asTypeOf(new ICacheLine)
+        if1_tagV_rdata(i) := tagVMem(i).io.rdata
 
-        if1_predecode_rdata(i) := metaInfoMem(i).read(
-            Mux(io.if0_icache_req.valid, io.if0_icache_req.index, 0.U)
-        )
+        dataMem(i).io.en := !(reset.asBool)
+        dataMem(i).io.raddr := Mux(io.if0_icache_req.valid, io.if0_icache_req.index, 0.U)
+        dataMem(i).io.wen := false.B
+        dataMem(i).io.waddr := 0.U
+        dataMem(i).io.wdata := 0.U
+        dataMem(i).io.mask := ~(0.U)(cacheLineWidth.W)
+
+        val metaInfoLength = (new ICacheBranchMetaInfo).getWidth * p(L1CacheLineLength)
+        metaInfoMem(i).io.en := !(reset.asBool)
+        metaInfoMem(i).io.raddr := Mux(io.if0_icache_req.valid, io.if0_icache_req.index, 0.U)
+        metaInfoMem(i).io.wen := false.B
+        metaInfoMem(i).io.waddr := 0.U
+        metaInfoMem(i).io.wdata := 0.U
+        metaInfoMem(i).io.mask := ~(0.U)(metaInfoLength.W)
+
+        when(io.icache_refill_resp.valid && io.icacheReplaceRefillResp.way === i.U) {
+            dataMem(i).io.wen := true.B
+            dataMem(i).io.waddr := io.icache_refill_resp.pa.bits(
+                    p(ICacheIndexBits) + p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1,
+                    p(L1CacheOffsetBits) + p(FETCH_OFFSET)           
+                )
+            dataMem(i).io.wdata := io.icache_refill_resp.data.asUInt
+            dataMem(i).io.mask := ~(0.U)(cacheLineWidth.W)
+            
+            metaInfoMem(i).io.wen := true.B
+            metaInfoMem(i).io.waddr := io.icache_refill_resp.pa.bits(
+                    p(ICacheIndexBits) + p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1,
+                    p(L1CacheOffsetBits) + p(FETCH_OFFSET)           
+                )
+            metaInfoMem(i).io.wdata := predecoder.io.icacheBranchMetaInfo.asUInt
+            metaInfoMem(i).io.mask := ~(0.U)(metaInfoLength.W)
+        }
+
+        if1_rdata(i) := dataMem(i).io.rdata.asTypeOf(new ICacheLine)
+
+        if1_predecode_rdata(i) := metaInfoMem(i).io.rdata
     }
 
     // itlb must hit
@@ -161,9 +176,15 @@ class ICacheSram(implicit p: Parameters) extends Module {
     val if2_predecode_rdata = PipeReg(if1_predecode_rdata, io.if2_stall, io.if2_flush | io.commit_flush)
     // mshr construct
     io.if2_icache_refill_req.valid := !io.if2_icache_hit && if2_icache_access_valid
-    io.if2_icache_refill_req.pa := Cat(
-        if2_itlb_resp(0).paddr.GetPPN, if2_icache_req.index, 0.U((p(L1CacheOffsetBits) + p(FETCH_OFFSET)).W)
-    ).asTypeOf(new PhysicalAddress)
+    if(p(UseTLB)) {
+        io.if2_icache_refill_req.pa := Cat(
+            if2_itlb_resp(0).paddr.GetPPN, if2_icache_req.index, 0.U((p(L1CacheOffsetBits) + p(FETCH_OFFSET)).W)
+        ).asTypeOf(new PhysicalAddress)
+    }
+    else {
+        io.if2_icache_refill_req.pa := if2_itlb_resp(0).paddr
+    }
+    io.if2_icache_refill_req.wen := false.B
 
     val if2_offsets = PipeReg(if1_offsets, io.if2_stall, io.if2_flush | io.commit_flush)
 

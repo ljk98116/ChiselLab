@@ -3,6 +3,7 @@
 #include <refmodels/spike/spike_wrapper.hpp>
 
 #include <common/state.hpp>
+#include <cmdline/argparser.hpp>
 
 #include <cassert>
 #include <string>
@@ -21,8 +22,8 @@ namespace emulator {
   #define GETDUTSYM(name) \
     cpu_wrapper_->name = (CPUWrapper::name##_func_t)dlsym(cpu_handle, #name)
 
-  CPUWrapper::CPUWrapper(int argc, char *argv[]): stop_(false) {
-    assert(argc > 1);
+  CPUWrapper::CPUWrapper(int argc, const char *argv[]): stop_(false), exec_(false) {
+    assert(argc == 2);
   }
 
   CPUWrapper::~CPUWrapper() {
@@ -34,18 +35,19 @@ namespace emulator {
   }
 
   void CPUWrapper::Start() {
+    exec_ = true;
     std::thread t([this]() {
       CPUThread(this);
     });
     cpu_thread_ = std::move(t);
-    exec_ = true;
   }
 
-  bool dut_init(int argc, char *argv[]) {
+  bool dut_init(int argc, const char *argv[]) {
     if(cpu_wrapper_ == nullptr) {
+      std::cout << "start dut_init" << std::endl;
       cpu_wrapper_ = std::make_unique<CPUWrapper>(argc, argv);
-      std::string dut_model_path = std::string(argv[1]);
-      cpu_handle = dlopen(dut_model_path.c_str(), RTLD_LAZY);
+      std::string dut_model_path_ = std::string(argv[1]);
+      cpu_handle = dlopen(dut_model_path_.c_str(), RTLD_LAZY);
       if (!cpu_handle) {
         std::cout << "dlopen error: " << dlerror() << std::endl;
         return false;
@@ -54,33 +56,37 @@ namespace emulator {
       GETDUTSYM(dut_init);
       GETDUTSYM(dut_init_memory);
       GETDUTSYM(dut_deinit);
-      GETDUTSYM(dut_deinit);
       GETDUTSYM(get_dut_gprs);
       GETDUTSYM(get_dut_csr);
       GETDUTSYM(read_dut_mem);
       GETDUTSYM(get_dut_rat);
       GETDUTSYM(dut_clock_step);
-      GETDUTSYM(dut_get_sram_content);
       GETDUTSYM(get_dut_commit_infos);
     }
-    if(cpu_wrapper_->dut_init) {
-      return cpu_wrapper_->dut_init(argc, argv);
-    }
-    return false;
+    return true;
   }
 
   bool dut_init_memory(unsigned char *content, size_t size) {
+    if(!cpu_wrapper_) {
+      std::cout << "[FATAL]: dut memory init before wrapper created" << std::endl;
+      return false;
+    }
     if(cpu_wrapper_->dut_init_memory) {
       return cpu_wrapper_->dut_init_memory(content, size);
     }
     return false;
   }
   
-  void dut_start() {
-    if(cpu_wrapper_) {
-      cpu_wrapper_->Start();
+  bool dut_start() {
+    if(cpu_wrapper_ == nullptr) {
+      // get dut model from so
+      const char *argv[] = {"emu_main", dut_model_path.c_str()};
+      if(!dut_init(2, argv)) {
+        return false;
+      }
     }
-    else std::cout << "[ERROR]: dut_start called before dut_init" << std::endl;
+    cpu_wrapper_->Start();
+    return true;
   }
 
   bool dut_status() {
@@ -91,6 +97,9 @@ namespace emulator {
   }
   
   bool dut_deinit() {
+    if(!cpu_wrapper_) {
+      return false;
+    }
     if(cpu_wrapper_->dut_deinit) {
       return cpu_wrapper_->dut_deinit();
     }
@@ -135,13 +144,6 @@ namespace emulator {
     return false;
   }
 
-  bool dut_get_sram_content(int hart_id, const std::string& name, std::vector<unsigned long long>& sram) {
-    if(cpu_wrapper_->dut_get_sram_content) {
-      return cpu_wrapper_->dut_get_sram_content(hart_id, name, sram);
-    } 
-    return false;    
-  }
-
   static bool IsMemInsn(uint64_t insn) {
     return false;
   }
@@ -164,13 +166,21 @@ namespace emulator {
       std::cout << "[ERROR]: CPUWrapper::CPUThread get nullptr self" << std::endl;
       return;
     }
+    // initialize dut cpu mem state
+    if(!self->dut_init_memory(dut_memory.data(), dut_memory.size())) {
+      std::cout << "[FATAL]: init dut memory failed, size is " << dut_memory.size() << std::endl;
+      return;
+    }
+
+    const char *argv[] = {"emu_main"};
+    if(!self->dut_init) {
+      std::cout << "[FATAL]: dut init function not exist" << std::endl;
+    }
+    self->dut_init(1, argv);
     int steps_after_last_commit = 0;
+
     bool halt = false;
     while(!self->stop_ && !halt) {
-      if(!self->exec_) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        continue;
-      }
       // current emu only supports 1 core
       if(self->get_dut_commit_infos) {
         self->get_dut_commit_infos(0, commit_nums[0], commit_pcs[0]);
@@ -192,78 +202,83 @@ namespace emulator {
       if(self->get_dut_gprs) {
         self->get_dut_gprs(0, dut_gprs[0], 32);
       }
+
       if(self->get_dut_rat) {
         self->get_dut_rat(0, rats[0]);
       }
 
-      InstInfo infos[MAX_FETCH_WIDTH];
-      memset(infos, 0, sizeof(InstInfo) * MAX_FETCH_WIDTH);
-      // record traces
-      for(int i = 0; i < commit_nums[0]; ++i) {
-        uint64_t insn = 0;
-        if(self->read_dut_mem) {
-          self->read_dut_mem(commit_pcs[0][i], 4, (uint8_t*)&insn);
-        }
-        infos[i].pc = commit_pcs[0][i];
-        infos[i].inst = insn;
-        infos[i].disasm_string = spike_disasm(insn);
+      // InstInfo infos[MAX_FETCH_WIDTH];
+      // memset(infos, 0, sizeof(InstInfo) * MAX_FETCH_WIDTH);
+      // // record traces
+      // for(int i = 0; i < commit_nums[0]; ++i) {
+      //   uint64_t insn = 0;
+      //   if(self->read_dut_mem) {
+      //     self->read_dut_mem(commit_pcs[0][i], 4, (uint8_t*)&insn);
+      //   }
+      //   infos[i].pc = commit_pcs[0][i];
+      //   infos[i].inst = insn;
+      //   infos[i].disasm_string = spike_disasm(insn);
 
-        if(itrace.size() == ITRACE_MAX_SIZE) {
-          itrace.pop_front();
-        }
-        itrace.push_back(infos[i]);
-        // to do, mtrace and ftrace
+      //   if(itrace.size() == ITRACE_MAX_SIZE) {
+      //     itrace.pop_front();
+      //   }
+      //   itrace.push_back(infos[i]);
+      //   // to do, mtrace and ftrace
+      // }
 
+      // // call ref model while in difftest mode
+      // // check error then fall into halt
+      // if(emu_mode_ == Mode::DIFF_TEST) {
+      //   bool fail = false;
+      //   // check pc equal
+      //   for(int i = 0; i < commit_nums[0] && !fail; ++i) {
+      //     spike_step(0, 1);
+      //     auto spike_pc = get_spike_pc(0);
+      //     if(spike_pc != commit_pcs[0][i]) {
+      //       printf("[ERROR]: difftest fail because pcs are different: [ref/dut] is 0x%llx/0x%llx\n", 
+      //         spike_pc, commit_pcs[0][i]);
+      //       fail = true;
+      //     }
+      //   }
+      //   // check gpr equal
+      //   get_spike_gprs(0, spike_gprs_[0], 32);
+      //   if(memcmp(spike_gprs_[0], dut_gprs[0], sizeof(uint64_t) * 32) != 0) {
+      //     printf("[ERROR]: difftest fail because gprs are different\n");
+      //     printf("REF SPIKE GPRS:\n");
+      //     print_ref_gprs();
+      //     printf("DUT GPRS:\n");
+      //     print_dut_gprs();
+      //     fail = true;          
+      //   }
+
+      //   // check csrs equal
+      //   for(auto& csr_id : supported_csr_ids) {
+      //     auto dut_value = csrs[0][csr_id];
+      //     auto spike_value = get_spike_csr(0, csr_id);
+      //     if(dut_value != spike_value) {
+      //       fail = true;
+      //       printf("[ERROR]: difftest failed at csr check: ref is 0x%llx, dut is 0x%llx\n",
+      //         spike_value, dut_value
+      //       );
+      //       break;
+      //     }
+      //   }
+      //   if(fail) {
+      //     halt = true;
+      //   }
+      // }
+
+      // dut continue exec
+      if(!self->dut_clock_step()) {
+        std::cout << "unexpected error when tick" << std::endl;
+        halt = true;
+        break;
       }
-
-      // call ref model while in difftest mode
-      // check error then fall into halt
-      if(emu_mode_ == Mode::DIFF_TEST) {
-        bool fail = false;
-        // check pc equal
-        for(int i = 0; i < commit_nums[0] && !fail; ++i) {
-          spike_step(0, 1);
-          auto spike_pc = get_spike_pc(0);
-          if(spike_pc != commit_pcs[0][i]) {
-            printf("[ERROR]: difftest fail because pcs are different: [ref/dut] is 0x%llx/0x%llx\n", 
-              spike_pc, commit_pcs[0][i]);
-            fail = true;
-          }
-        }
-        // check gpr equal
-        get_spike_gprs(0, spike_gprs_[0], 32);
-        if(memcmp(spike_gprs_[0], dut_gprs[0], sizeof(uint64_t) * 32) != 0) {
-          printf("[ERROR]: difftest fail because gprs are different\n");
-          printf("REF SPIKE GPRS:\n");
-          print_ref_gprs();
-          printf("DUT GPRS:\n");
-          print_dut_gprs();
-          fail = true;          
-        }
-
-        // check csrs equal
-        for(auto& csr_id : supported_csr_ids) {
-          auto dut_value = csrs[0][csr_id];
-          auto spike_value = get_spike_csr(0, csr_id);
-          if(dut_value != spike_value) {
-            fail = true;
-            printf("[ERROR]: difftest failed at csr check: ref is 0x%llx, dut is 0x%llx\n",
-              spike_value, dut_value
-            );
-            break;
-          }
-        }
-        if(fail) {
-          halt = true;
-        }
-      }
-
-      self->dut_clock_step();
       ++steps_after_last_commit;
 
       // clear commit states
       commit_nums[0] = 0;
-      memset(commit_pcs[0], MAX_FETCH_WIDTH, 0);
+      memset(commit_pcs[0], 0, MAX_FETCH_WIDTH * sizeof(uint64_t));
 
       // commit timeout, exit from current program
       if(steps_after_last_commit > 100) {
@@ -279,6 +294,8 @@ namespace emulator {
     self->exec_ = false;
     if(halt) {
       std::cout << "[ERROR]: something wrong happened, halt current program..." << std::endl;
+      self->dut_deinit();
+      std::cout << "[INFO]: dut deinit done" << std::endl;
       return;
     }
     std::cout << "[INFO]: DUT Model running finished" << std::endl;

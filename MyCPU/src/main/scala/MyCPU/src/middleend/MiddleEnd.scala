@@ -12,14 +12,19 @@ import MyCPU.utils._
 // 5 stage
 // decode -> rename1 -> rename2 -> dispatch1 -> dispatch2
 class MiddleEnd(implicit p: Parameters) extends Module {
+    val bankNum = p(FETCH_WIDTH)
+    val perBankSize = (p(FTQ_SIZE) + bankNum - 1) / bankNum
+    val ptrWidth = log2Ceil(perBankSize)
+
     val io = IO(new Bundle {
         //from if5
         val if5_pc_vec_i = Input(Vec(p(FETCH_WIDTH), UInt(p(ADDR_WIDTH).W)))
         val if5_inst_i = Input(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
         val if5_instValid_i = Input(Vec(p(FETCH_WIDTH), Bool()))
         val if5_br_pred_info_vec_i = Input(Vec(p(FETCH_WIDTH), new BranchPredInfo))
+
         // commit stage io
-        val commit_redirect = Input(new CommitUpdateInfo)
+        val commit_redirect = Flipped(DecoupledIO(new CommitUpdateInfo))
         val stall_from_backpipe = Input(Bool())
         val commit_refill_write_back = Flipped(DecoupledIO(Vec((1 << p(AREG_WIDTH)), new RATCommitEntry)))
         val commit_regid_write_back = Input(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq))
@@ -31,8 +36,11 @@ class MiddleEnd(implicit p: Parameters) extends Module {
         // prf io
         val busyTables = Input(Vec(p(FETCH_WIDTH), UInt((1 << p(PREG_WIDTH)).W)))
         // to front end
+        val if5_stall = Output(Bool())
         val rename1_stall = Output(Bool())
         val rename2_stall = Output(Bool())
+        val wb1_l1_btb_update = DecoupledIO(Vec(p(FETCH_WIDTH), new L1BTBUpdateInfo))
+        val wb1_predictor_update = DecoupledIO(Vec(p(FETCH_WIDTH), new PredictorUpdateInfo))
         // to issue enq stage
         val load_uops = Output(Vec(p(FETCH_WIDTH), new uOp))
         val store_uops = Output(Vec(p(FETCH_WIDTH), new uOp))
@@ -45,6 +53,11 @@ class MiddleEnd(implicit p: Parameters) extends Module {
         val inorder_uops = Output(Vec(p(FETCH_WIDTH), new uOp))
         // rob tails
         val inorder_locs = Input(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
+        // from backend
+        val aluResult = Input(Vec(p(ALU_NUM), new ALUResult))
+        val ftq_alu_stalls = Output(Vec(p(ALU_NUM), Bool()))
+        // rob deq enable
+        val ftq_release_reqs = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FTQReleaseReq)))
     })
 
     val decode = Module(new DecodeStage)
@@ -55,8 +68,38 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     val ratSpec = Module(new RATSpec)
     val mdp = Module(new StoreSet)
     val robFreeIdBuffer = Module(new ROBFreeIdBuffer)
+    val ftq = Module(new FTQ)
+    val ftq_wb_queue = Module(new FTQWbQueue)
 
-    val flush = io.commit_redirect.flush
+    val flush = io.commit_redirect.bits.flush && io.commit_redirect.valid
+
+    io.commit_redirect.ready := io.commit_redirect.valid
+    
+    ftq.io.flush := flush
+    ftq.io.if5_pc_vec := io.if5_pc_vec_i
+    ftq.io.if5_instValid := io.if5_instValid_i
+    ftq.io.if5_br_pred_info_vec := io.if5_br_pred_info_vec_i
+    ftq.io.stall_from_backpipe := io.stall_from_backpipe || io.rename2_stall || io.rename1_stall
+    
+    ftq_wb_queue.io.flush := flush
+    ftq_wb_queue.io.aluResult := io.aluResult
+    io.ftq_alu_stalls := ftq_wb_queue.io.ftq_alu_stalls
+
+    ftq.io.wb_aluResult := ftq_wb_queue.io.wb_aluResult
+
+    io.wb1_l1_btb_update.bits := ftq.io.wb1_l1_btb_update.bits
+    io.wb1_l1_btb_update.valid := ftq.io.wb1_l1_btb_update.valid
+    ftq.io.wb1_l1_btb_update.ready := io.wb1_l1_btb_update.ready
+
+    io.wb1_predictor_update.bits := ftq.io.wb1_predictor_update.bits
+    io.wb1_predictor_update.valid := ftq.io.wb1_predictor_update.valid
+    ftq.io.wb1_predictor_update.ready := io.wb1_predictor_update.ready
+
+    ftq.io.ftq_release_reqs.valid := io.ftq_release_reqs.valid
+    ftq.io.ftq_release_reqs.bits := io.ftq_release_reqs.bits
+    io.ftq_release_reqs.ready := ftq.io.ftq_release_reqs.ready
+
+    io.if5_stall := ftq.io.if5_stall
 
     decode.io.flush := flush
     decode.io.stall := io.stall_from_backpipe || io.rename2_stall || io.rename1_stall
@@ -64,6 +107,7 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     decode.io.if5_inst_i := io.if5_inst_i
     decode.io.if5_instValid_i := io.if5_instValid_i
     decode.io.if5_br_pred_info_vec_i := io.if5_br_pred_info_vec_i
+    decode.io.FTQIds := ftq.io.FTQIds
     
     rename.io.decodeRes := decode.io.decodeRes_o
     rename.io.br_pred_info_vec := decode.io.br_pred_info_vec
@@ -89,7 +133,10 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     ratSpec.io.rd_rat_write_req := rename.io.rd_rat_write_req
 
     ratSpec.io.flush := flush
-    ratSpec.io.commit_refill_write_back <> io.commit_refill_write_back
+    
+    ratSpec.io.commit_refill_write_back.bits := io.commit_refill_write_back.bits
+    ratSpec.io.commit_refill_write_back.valid := io.commit_refill_write_back.valid
+    io.commit_refill_write_back.ready := ratSpec.io.commit_refill_write_back.ready
 
     dispatch.io.renameRes_i := rename.io.renameRes
 
@@ -136,4 +183,5 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     rename.io.robFreeIdAllocResp := robFreeIdBuffer.io.rename1ReadResp
 
     io.checkPointInfo := checkPointQueue.io.deq
+
 }

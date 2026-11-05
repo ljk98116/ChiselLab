@@ -32,12 +32,18 @@ class MultiPortQueueNW1R[T <: Data](size: Int, nWritePorts: Int, name: String, g
     val free = size.U - used
 
     val banks = Seq.tabulate(nWritePorts) {
-        b => new LargeBank(clock, reset, perBankSize, gen, name + "_" + b.toString()) // to do, use a random string as name
+        b => Module(new LUTRAMImpl(perBankSize, gen, name + "_" + b.toString())) // to do, use a random string as name
     }
 
     io.enqReady := used + writeCount <= size.U
     io.deqReady := headPtr =/= tailPtr
     
+    for(b <- 0 until nWritePorts) {
+        banks(b).io.wen := false.B
+        banks(b).io.waddr := 0.U
+        banks(b).io.wdata := 0.U
+        banks(b).io.mask := ~(0.U)(gen.getWidth.W)
+    }
 
     for(i <- 0 until nWritePorts) {
         val wr_index = tailPtr + i.U
@@ -46,7 +52,9 @@ class MultiPortQueueNW1R[T <: Data](size: Int, nWritePorts: Int, name: String, g
 
         for(b <- 0 until nWritePorts) {
             when(b.U === wr_bank && io.enqReady && io.enqValid(i)) {
-                banks(b).write(wr_row, ~(0.U)(io.enq(i).asUInt.getWidth.W), io.enq(i).asUInt)               
+                banks(b).io.wen := true.B
+                banks(b).io.waddr := wr_row
+                banks(b).io.wdata := io.enq(i).asUInt            
             }
         }
     }
@@ -54,7 +62,9 @@ class MultiPortQueueNW1R[T <: Data](size: Int, nWritePorts: Int, name: String, g
     val readVec = Wire(Vec(nWritePorts, gen))
 
     for(i <- 0 until nWritePorts) {
-        readVec(i) := banks(i).read(headPtrRow).asTypeOf(gen)
+        banks(i).io.en := true.B
+        banks(i).io.raddr := headPtrRow
+        readVec(i) := banks(i).io.rdata.asTypeOf(gen)
     }
 
     io.deq := Mux(io.deqValid, readVec(headPtrBank), 0.U.asTypeOf(gen))

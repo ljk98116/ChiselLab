@@ -16,7 +16,7 @@ import org.chipsalliance.cde.config._
 class ITLB(size: Int)(implicit p: Parameters) extends Module {
     val io = IO(new Bundle {
         val flush = Input(Bool())
-        val stall_from_backpipe = Input(Bool())
+        val if1_stall = Input(Bool())
         val req = Input(Vec(p(FETCH_WIDTH), new ITLBReqInfo))
         val update = Input(new ITLBUpdateInfo)
         val resp = Output(Vec(p(FETCH_WIDTH), new ITLBRespInfo))
@@ -26,8 +26,8 @@ class ITLB(size: Int)(implicit p: Parameters) extends Module {
     if(p(UseTLB) == false) {
         for(i <- 0 until p(FETCH_WIDTH)) {
             io.resp(i).hit := true.B
-            io.resp(i).valid := io.req(i).valid
-            io.resp(i).paddr := io.req(i).addr(p(ADDR_WIDTH) - 2, 0).asTypeOf(new PhysicalAddress)
+            io.resp(i).valid := PipeReg(io.req(i).valid, io.if1_stall, io.flush)
+            io.resp(i).paddr := PipeReg((io.req(i).addr).asTypeOf(new PhysicalAddress), io.if1_stall, io.flush)
         }
         io.refill_req.va := 0.U.asTypeOf(new VirtualAddress)
         io.refill_req.valid := false.B
@@ -38,7 +38,7 @@ class ITLB(size: Int)(implicit p: Parameters) extends Module {
 
         // fifo refill
         val refill_loc = RegInit(0.U(log2Ceil(size).W))
-        val if1_req = PipeReg(io.req, io.stall_from_backpipe, io.flush)
+        val if1_req = PipeReg(io.req, io.if1_stall, io.flush)
 
         for(i <- 0 until p(FETCH_WIDTH)) {
             val if0_req_va = io.req(i).addr.asTypeOf(new VirtualAddress)
@@ -53,9 +53,9 @@ class ITLB(size: Int)(implicit p: Parameters) extends Module {
             val if0_hitIndex = OHToUInt(if0_hitMask)
             val if0_hit = if0_hitMask.asUInt.orR
             
-            val if1_hit = PipeReg(if0_hit, io.stall_from_backpipe, io.flush)
+            val if1_hit = PipeReg(if0_hit, io.if1_stall, io.flush)
 
-            val if1_hitIndex = PipeReg(if0_hitIndex, io.stall_from_backpipe, io.flush)
+            val if1_hitIndex = PipeReg(if0_hitIndex, io.if1_stall, io.flush)
             val if1_hitEntry = mem(if1_hitIndex)
 
             io.resp(i).hit := if1_hit

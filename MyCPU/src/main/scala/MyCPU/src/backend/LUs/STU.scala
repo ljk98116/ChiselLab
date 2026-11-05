@@ -26,6 +26,7 @@ class STU(implicit p: Parameters) extends Module {
     result.mask := 0.U
     result.robLoc := io.stu_item.robLoc
     result.pc := io.stu_item.pc
+    result.flush_pc := 0.U
     
     switch(io.stu_item.funct3) {
         is("b000".U) {

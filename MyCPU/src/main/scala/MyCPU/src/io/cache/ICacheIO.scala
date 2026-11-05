@@ -19,7 +19,7 @@ class ICacheReadReq(implicit p: Parameters) extends Bundle with HasValid {
 }
 
 class ICacheLine(implicit p: Parameters) extends Bundle {
-    val datas = Vec(p(L1CacheLineLength), UInt(p(DATA_WIDTH).W))
+    val datas = Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W))
 }
 
 class ICacheRefillResp(implicit p: Parameters) extends Bundle with HasValid {

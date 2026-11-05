@@ -7,8 +7,8 @@ import org.chipsalliance.cde.config._
 import MyCPU.config._
 import MyCPU.io._
 
-case class internal_sram_impl(sram_name: String, idx_width: Int, data_width: Int) extends ExtModule (
-  Map("name" -> sram_name, "idx_width" -> idx_width, "data_width" -> data_width)
+case class internal_sram_impl(sram_name: String, depth: Int, idx_width: Int, data_width: Int) extends ExtModule (
+  Map("name" -> sram_name, "depth" -> depth, "idx_width" -> idx_width, "data_width" -> data_width)
 ) {
 
   val io = IO(new Bundle {
@@ -26,8 +26,8 @@ case class internal_sram_impl(sram_name: String, idx_width: Int, data_width: Int
   addPath("/home/ljk/Arch/ChiselLab/MyCPU/src/main/resources/vsrc/utils/internal_sram_impl.sv")
 }
 
-class SRAMImpl[T <: Data](depth: Int, gen: T, name: String = "") extends Module {
-  val idx_width = log2Ceil(depth)
+class SRAMImpl[T <: Data](depth: Int, addrWidth: Int, gen: T, name: String = "") extends Module {
+  val idx_width = addrWidth
   val data_width = gen.getWidth
 
   val io = IO(new Bundle {
@@ -40,7 +40,7 @@ class SRAMImpl[T <: Data](depth: Int, gen: T, name: String = "") extends Module 
     val rdata = Output(UInt(data_width.W))
   })
 
-  val impl = Module(new internal_sram_impl(name, idx_width, data_width))
+  val impl = Module(new internal_sram_impl(name, depth, idx_width, data_width))
 
   impl.io.clock := clock
   impl.io.reset := reset

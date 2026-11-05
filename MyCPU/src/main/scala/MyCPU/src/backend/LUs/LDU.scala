@@ -25,6 +25,7 @@ class LDU(implicit p: Parameters) extends Module {
     result.wdata := 0.U
     result.robLoc := io.ldu_item.robLoc
     result.pc := io.ldu_item.pc
+    result.flush_pc := 0.U
     
     switch(io.ldu_item.funct3) {
         is("b000".U, "b100".U) {

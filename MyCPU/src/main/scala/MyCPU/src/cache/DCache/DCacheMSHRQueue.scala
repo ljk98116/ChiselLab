@@ -23,6 +23,7 @@ class DCacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
         val flush = Input(Bool())
         val mem3_enqs = Input(Vec(bankNum, new CacheRefillReq)) // from mem2
         val mem3_enqReady = Output(Bool())
+
         val deqEnable = Input(Bool())
         val deq = Output(new CacheRefillReq)        
     })
@@ -37,8 +38,12 @@ class DCacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
         Seq.fill(bankNum)(false.B)
     ))
 
+    val can_merges_vec = WireInit(VecInit(
+        Seq.fill(bankNum)(0.U(perBankSize.W))
+    ))
+
     for(b <- 0 until bankNum) {
-        canMerges(b) := Cat((0 until perBankSize).map(
+        can_merges_vec(b) := Cat((0 until perBankSize).map(
             idx => banks(b)(idx).valid && io.mem3_enqs(b).valid &&
                 banks(b)(idx).pa.GetPPN === io.mem3_enqs(b).pa.GetPPN &&
                 banks(b)(idx).pa.bits(
@@ -48,7 +53,8 @@ class DCacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
                     p(L1CacheOffsetBits) + p(FETCH_OFFSET) + p(DCacheIndexBits) - 1, 
                     p(L1CacheOffsetBits) + p(FETCH_OFFSET)                
                 )
-            )).orR
+            ))
+        canMerges(b) := can_merges_vec(b).orR
     }
 
     val canMergeCount = PopCount(canMerges)

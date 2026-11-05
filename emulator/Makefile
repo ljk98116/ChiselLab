@@ -9,6 +9,7 @@ VPATH = src:\
 				src/disasm:\
 				src/refmodels/spike:\
 				src/dutmodels/cpu:\
+				src/dutmodels/mem:\
 				src/utils/ # 指定源文件搜索路径
 
 SRCS = $(wildcard src/*.cpp \

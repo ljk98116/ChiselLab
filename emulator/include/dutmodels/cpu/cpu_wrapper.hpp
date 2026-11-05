@@ -12,7 +12,7 @@
 
 namespace emulator {
   struct CPUWrapper {
-    bool (*dut_init)(int argc, char *argv[]);
+    bool (*dut_init)(int argc, const char *argv[]);
     bool (*dut_init_memory)(unsigned char *content, size_t size);
     bool (*dut_deinit)();
     bool (*get_dut_gprs)(int hart_id, unsigned long long gprs[], int gpr_num);
@@ -20,7 +20,6 @@ namespace emulator {
     bool (*read_dut_mem)(unsigned long long va, uint64_t num, uint8_t *value);
     bool (*get_dut_rat)(int hart_id, std::unordered_map<size_t, unsigned long long> &dut_rat);
     bool (*dut_clock_step)();
-    bool (*dut_get_sram_content)(int hart_id, const std::string& name, std::vector<unsigned long long>& sram);
     bool (*get_dut_commit_infos)(int hart_id, size_t& commit_num, unsigned long long commit_pcs[]);
     
     DECLARE_CPUWRAPPER_FUNCT_TYPE(dut_init);
@@ -31,7 +30,6 @@ namespace emulator {
     DECLARE_CPUWRAPPER_FUNCT_TYPE(read_dut_mem);
     DECLARE_CPUWRAPPER_FUNCT_TYPE(get_dut_rat);
     DECLARE_CPUWRAPPER_FUNCT_TYPE(dut_clock_step);
-    DECLARE_CPUWRAPPER_FUNCT_TYPE(dut_get_sram_content);
     DECLARE_CPUWRAPPER_FUNCT_TYPE(get_dut_commit_infos);
 
     static void CPUThread(void *self);
@@ -43,14 +41,14 @@ namespace emulator {
     std::atomic_bool stop_;
     std::atomic_bool exec_;
 
-    CPUWrapper(int argc, char *argv[]);
+    CPUWrapper(int argc, const char *argv[]);
     ~CPUWrapper();
     std::mutex mut_;
   };
 
-  bool dut_init(int argc, char *argv[]);
+  bool dut_init(int argc, const char *argv[]);
   bool dut_init_memory(unsigned char *content, size_t size);
-  void dut_start();
+  bool dut_start();
   bool dut_status();
   bool dut_deinit();
   bool get_dut_pc(int hart_id, unsigned long long pcs[], int& commit_num);
@@ -59,8 +57,6 @@ namespace emulator {
   bool read_dut_mem(unsigned long long va, uint64_t num, uint8_t *value);
   bool get_dut_rat(int hart_id, std::unordered_map<size_t, unsigned long long> &dut_rat);
   bool dut_clock_step();
-  bool dut_get_sram_content(int hart_id, const std::string& name, std::vector<unsigned long long>& sram);
-  bool get_dut_commit_infos(int hart_id, size_t& commit_num, unsigned long long commit_pcs[]);
 }
 
 #endif

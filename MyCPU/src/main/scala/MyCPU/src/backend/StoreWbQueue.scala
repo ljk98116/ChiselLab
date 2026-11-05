@@ -39,11 +39,13 @@ class StoreWbQueue(size: Int)(implicit p: Parameters) extends Module {
 
     val io = IO(new Bundle {
         val flush = Input(Bool())
+        // when dcache write buffer full, can not deq
+        val dcache_wr_enq_ready = Input(Bool())
         val mem4_stu_result = Input(Vec(p(STU_NUM), new StoreWbQueueItem))
         val mem5_stu_deqs = Output(Vec(p(STU_NUM), new StoreWbQueueItem))
         val dcache_refill_resp = Input(new DCacheRefillResp)
         val dcache_way_refill_resp = Input(new ReplacePolicyRefillRespInfo)
-        // val mem5_stu_wb_stall = Output(Bool())
+        val mem5_stu_wb_stall = Output(Bool())
     })
 
     val StoreBaseInfoBanks = Seq.fill(bankNum)(
@@ -61,9 +63,10 @@ class StoreWbQueue(size: Int)(implicit p: Parameters) extends Module {
     val headPtr = RegInit(0.U(rowPtrWidth.W))
     val tailPtr = RegInit(0.U(rowPtrWidth.W))
 
+    // head hit and not empty and dcache write queue is not full
     val canDeq = VecInit((0 until bankNum).map(i => 
         (StoreCacheInfoBanks(i)(headPtr).valid && StoreCacheInfoBanks(i)(headPtr).hit) || !StoreCacheInfoBanks(i)(headPtr).valid
-    )).asUInt.andR && headPtr =/= tailPtr 
+    )).asUInt.andR && headPtr =/= tailPtr
 
     val canEnq = tailPtr + 1.U =/= headPtr
 
@@ -143,8 +146,8 @@ class StoreWbQueue(size: Int)(implicit p: Parameters) extends Module {
         }
     }
 
-    headPtr := headPtr + canDeq.asUInt
+    headPtr := headPtr + (canDeq && io.dcache_wr_enq_ready).asUInt
     tailPtr := Mux(canEnq, tailPtr + enqCount, tailPtr)
 
-    // io.mem5_stu_wb_stall := !canDeq
+    io.mem5_stu_wb_stall := !canDeq
 }

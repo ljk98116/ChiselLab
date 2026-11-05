@@ -26,7 +26,7 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
     val predictorSize = 1 << indexBits
     // 256x2 => 256x34[Nangate45]
     val phtBanks = Seq.tabulate(fetchWidth)(
-        index => new LargeBank(clock, reset, predictorSize / fetchWidth, UInt(counterBits.W), "phtBank_" + index.toString())
+        index => Module(new LUTRAMImpl(predictorSize / fetchWidth, UInt(counterBits.W), "phtBank_" + index.toString()))
     )
 
     var ghist_commit = RegInit(0.U(globalHistoryBits.W))
@@ -102,8 +102,12 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
         val selIdx = PriorityEncoder(hits)
 
         phtBankReadData(b) := 0.U
+
+        phtBanks(b).io.en := !(reset.asBool)
+        phtBanks(b).io.raddr := 0.U
         when(hasHit) {
-            phtBankReadData(b) := phtBanks(b).read(if0_phtReqIndexBankRow(selIdx))
+            phtBanks(b).io.raddr := if0_phtReqIndexBankRow(selIdx)
+            phtBankReadData(b) := phtBanks(b).io.rdata
         }
     }
 
@@ -129,7 +133,7 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
         io.if1_predict(i).lhist := 0.U
     }
 
-    val wb2_update = RegNext(io.update)
+    val wb2_update = RegNext(io.update.bits)
     val wb3_update = RegNext(wb2_update)
 
     // update PHT
@@ -188,20 +192,31 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
         wb3_valid_vec(i)          := wb3_valid
     }
 
+    // now update done
+    io.update.ready := RegNext(wb3_valid_vec.asUInt.orR)
 
     // ----------- 按 bank 做仲裁（关键） -----------
     for (b <- 0 until fetchWidth) {
 
         val hits = VecInit((0 until fetchWidth).map(i =>
-            wb3_valid_vec(i) && (wb3_bankId_vec(i) === b.U)
+            wb3_valid_vec(i) && (wb3_bankId_vec(i) === b.U) && !io.update.ready
         ))
 
         val hasHit = hits.asUInt.orR
         val selIdx = PriorityEncoder(hits)
 
+        phtBanks(b).io.wen := false.B
+        phtBanks(b).io.waddr := 0.U
+        phtBanks(b).io.wdata := 0.U
+        phtBanks(b).io.mask := ~(0.U)(counterBits.W)
+
         when(hasHit) {
-            phtBanks(b).write(wb3_bankRow_vec(selIdx), ~(0.U)(counterBits.W), wb3_nextPhtResult_vec(selIdx))
+            phtBanks(b).io.wen := true.B
+            phtBanks(b).io.waddr := wb3_bankRow_vec(selIdx)
+            phtBanks(b).io.wdata := wb3_nextPhtResult_vec(selIdx)
+            phtBanks(b).io.mask := ~(0.U)(counterBits.W)
         }
+        
         when(hasHit && wb3_valid_vec(selIdx)) {
             printf(p"[PHT-WR] bank=$b row=${wb3_bankRow_vec(selIdx)} val=${wb3_nextPhtResult_vec(selIdx)} pc=0x${wb3_update(selIdx).pc}%x\n")
         }
@@ -267,11 +282,11 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
     // when flush reset to 4
     val specUpdateCounter = RegInit(4.U(3.W))
     // exception occurred
-    when(io.commit_flush) {
+    when(io.commit_flush && !io.update.ready) {
         ghist_spec := ghist_commit
     }
     // flush because branch misPred, use newly updated ghr_commit
-    .elsewhen(wb3_hasMisPred) {
+    .elsewhen(wb3_hasMisPred && !io.update.ready) {
         ghist_spec := (ghist_commit >> wb3_ghr_shift) | (packedTaken(fetchWidth - 1) << shiftAmt)
     }
     // update ghr spec at if2 stage

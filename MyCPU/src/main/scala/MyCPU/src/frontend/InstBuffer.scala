@@ -71,12 +71,13 @@ class InstBuffer(size: Int)(implicit p: Parameters) extends Module {
     for(i <- 0 until size) {
         val refill_hit = io.refill_mshr_id_valid_i && 
             io.refill_mshr_id_i === inst_buffer_entries(i).mshr &&
-            inst_buffer_entries(i).valid && !inst_buffer_entries(i).hit
+            inst_buffer_entries(i).valid && !inst_buffer_entries(i).hit &&
+            io.refill_valid_i
 
         when(io.flush) {
             inst_buffer_entries(i) := 0.U.asTypeOf(new InstBufferEntry)
         }
-        .elsewhen(i.U === tail_ptr && enq_valid) {
+        .elsewhen((i.U === tail_ptr) && enq_valid) {
             inst_buffer_entries(i).pc_vec := io.if4_pc_i
             inst_buffer_entries(i).inst_valid_vec := io.if4_instValid_i
             inst_buffer_entries(i).inst_vec := io.if4_inst_i
@@ -86,8 +87,9 @@ class InstBuffer(size: Int)(implicit p: Parameters) extends Module {
             inst_buffer_entries(i).mshr := io.if4_mshr_id_i
             inst_buffer_entries(i).mshr_valid := io.if4_mshr_id_valid_i
             inst_buffer_entries(i).offsets := VecInit((0 until p(FETCH_WIDTH)).map(b => 
-                b.U + io.if4_pa_i.bits(p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1, p(FETCH_OFFSET))    
+                io.if4_pc_i(b)(p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1, p(FETCH_OFFSET))    
             ))
+            inst_buffer_entries(i).valid := true.B
         }
         .otherwise {
             inst_buffer_entries(i).hit := Mux(refill_hit, true.B, inst_buffer_entries(i).hit)

@@ -29,11 +29,6 @@ object Elaborate extends App {
         new UseCustomLibraryConfig ++
         new StoreSetConfig
 
-    // circt.stage.ChiselStage.emitSystemVerilogFile(
-    //     new DivUnit, 
-    //     args,
-    //     firtoolOptions
-    // )
     circt.stage.ChiselStage.emitSystemVerilogFile(
         new L1Core,
         Array("--output-annotation-file", "/home/ljk/Arch/ChiselLab/MyCPUAnno.json") ++ args,

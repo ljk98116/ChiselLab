@@ -19,6 +19,11 @@ class PRFReadReq(implicit p: Parameters) extends Bundle with HasValid {
     val pd = UInt(p(PREG_WIDTH).W)
 }
 
+class PRFEntry(implicit p: Parameters) extends Bundle with HasValid {
+    val valid = Bool()
+    val value = UInt(p(DATA_WIDTH).W)
+}
+
 class ALUResult(implicit p: Parameters) extends Bundle with HasValid {
     val valid = Bool()
     val HasRd = Bool()
@@ -27,7 +32,8 @@ class ALUResult(implicit p: Parameters) extends Bundle with HasValid {
     val robLoc = UInt(p(ROBID_WIDTH).W)
     val branchPredInfo = new BranchPredInfo
     val hasPredErr = Bool()
-    val realTarget = UInt(p(ADDR_WIDTH).W)
+    val flush_pc = UInt(p(ADDR_WIDTH).W)
+    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
 }
 
 class AGUResult(implicit p: Parameters) extends Bundle with HasValid {
@@ -41,6 +47,7 @@ class AGUResult(implicit p: Parameters) extends Bundle with HasValid {
     val robLoc = UInt(p(ROBID_WIDTH).W)
     val wen = Bool()
     val pc = UInt(p(ADDR_WIDTH).W)
+    val flush_pc = UInt(p(ADDR_WIDTH).W)
 }
 
 class LDUResult(implicit p: Parameters) extends Bundle with HasValid {
@@ -49,6 +56,7 @@ class LDUResult(implicit p: Parameters) extends Bundle with HasValid {
     val result = UInt(p(DATA_WIDTH).W)
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
+    val flush_pc = UInt(p(ADDR_WIDTH).W)
 }
 
 class SysResult(implicit p: Parameters) extends Bundle with HasValid {
@@ -57,14 +65,22 @@ class SysResult(implicit p: Parameters) extends Bundle with HasValid {
     val result = UInt(p(DATA_WIDTH).W)
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
+    val flush_pc = UInt(p(ADDR_WIDTH).W)
+    val hasPredErr = Bool() 
+    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
 }
 
 class ALUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
+    val bankNum = p(FETCH_WIDTH)
+    val perBankSize = (p(FTQ_SIZE) + bankNum - 1) / bankNum
+    val ptrWidth = log2Ceil(perBankSize)
+
     val valid = Bool()
     val HasRd = Bool()
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
     val branchPredInfo = new BranchPredInfo
+    val FTQId = UInt(ptrWidth.W)
 }
 
 class LDUInputInfo(implicit p: Parameters) extends Bundle with HasValid {

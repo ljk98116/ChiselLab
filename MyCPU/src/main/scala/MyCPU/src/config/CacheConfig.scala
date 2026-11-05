@@ -81,8 +81,14 @@ class L1CacheConfig extends Config(
 )
 
 class CacheRefillReq(implicit p: Parameters) extends Bundle with HasValid {
+    val readPortNum = p(LDU_NUM)
+    val writePortNum = p(STU_NUM)
+    val bankNum = writePortNum + readPortNum
+    val bankBits = log2Ceil(bankNum)
+
     val valid = Bool()
     val pa = new PhysicalAddress
+    val wen = Bool()
 }
 
 class UsepLRUPolicyConfig extends Config(

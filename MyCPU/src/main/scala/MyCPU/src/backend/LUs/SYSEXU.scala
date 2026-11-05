@@ -13,7 +13,6 @@ class SYSEXU(implicit p : Parameters) extends Module {
         val flush = Input(Bool())
         val stall_from_backpipe = Input(Bool())
         val sys_item = Input(new SYSEXUInputInfo)
-
         val result = Output(new SysResult)  
     })    
 

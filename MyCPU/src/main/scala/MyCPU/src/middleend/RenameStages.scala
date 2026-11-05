@@ -192,6 +192,7 @@ class RenameStages(implicit p: Parameters) extends Module {
         io.renameRes(i).branchPredInfo := rename2_br_pred_info_vec(i)
         io.renameRes(i).rob_id := rename2_rob_ids(i).robId
         io.renameRes(i).rob_loc := 0.U // not inited yet
+        io.renameRes(i).FTQId := rename2_decodeRes(i).FTQId
 
         for(s <- 0 until p(SLOT_NUM)) {
             io.renameRes(i).blockStIds(s) := 0.U

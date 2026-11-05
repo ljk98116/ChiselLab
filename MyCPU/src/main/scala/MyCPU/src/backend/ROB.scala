@@ -14,6 +14,9 @@ import MyCPU.utils._
 // rob empty, not commit
 // real rob not save results
 class ROB(implicit p: Parameters) extends Module {
+    val bankNum = p(FETCH_WIDTH)
+    val bankBits = log2Ceil(bankNum)
+
     val io = IO(new Bundle {
         val dispatch1_uops = Input(Vec(p(FETCH_WIDTH), new uOp))
         val inorder_locs = Output(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
@@ -24,6 +27,13 @@ class ROB(implicit p: Parameters) extends Module {
         val multResult = Input(Vec(p(MULT_NUM), new ALUResult))
         val divResult = Input(Vec(p(DIV_NUM), new ALUResult))
         val remResult = Input(Vec(p(DIV_NUM), new ALUResult))
+
+        val alu_stalls = Output(Vec(p(ALU_NUM), Bool()))
+        val ldu_stalls = Output(Vec(p(LDU_NUM), Bool()))
+        val sys_stalls = Output(Vec(p(SYS_ALU_NUM), Bool()))
+        val mult_stalls = Output(Vec(p(MULT_NUM), Bool()))
+        val div_stalls = Output(Vec(p(DIV_NUM), Bool()))
+        val rem_stalls = Output(Vec(p(DIV_NUM), Bool()))  
 
         val robHeadPtr = Output(UInt(p(ROBID_WIDTH).W))
         val robTailPtr = Output(UInt(p(ROBID_WIDTH).W))
@@ -37,11 +47,15 @@ class ROB(implicit p: Parameters) extends Module {
         
         val rat_commit_update = Output(Vec(p(FETCH_WIDTH), new RATCommitWriteReq))
 
+        // to FTQ, release items and do BPU training,when this signal ready means BPU training done
+        val ftq_release_reqs = DecoupledIO(Vec(p(FETCH_WIDTH), new FTQReleaseReq))
+
         // recycle free preg id to freeRegIdBuffer
         val freeRegIdBufferUpdate = Output(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq))
         val freeRobIdBufferUpdate = Output(Vec(p(FETCH_WIDTH), new ROBFreeIdWriteReq))
     })
 
+    val robWbQueue = Module(new ROBWbQueue(4))
     val size = 1 << p(ROBID_WIDTH)
     val bankBits = log2Ceil(p(FETCH_WIDTH))
     val perBankSize = size / p(FETCH_WIDTH)
@@ -59,12 +73,21 @@ class ROB(implicit p: Parameters) extends Module {
     val commit2_stall = WireInit(false.B)
 
     val robBanks = Seq.tabulate(p(FETCH_WIDTH))(
-        b => new LargeSyncBank(clock, reset, perBankSize, new uOp, "robBank_" + b.toString)
+        b => Module(new SRAMImpl(perBankSize, ptrWidth, new uOp, "robBank_" + b.toString))
+    )
+
+    val flushPCBanks = Seq.tabulate(p(FETCH_WIDTH))(
+        b => Module(new SRAMImpl(perBankSize, ptrWidth, UInt(p(ADDR_WIDTH).W), "flushPCBank_" + b.toString))
+    )
+
+    val resultBanks = Seq.tabulate(p(FETCH_WIDTH))(
+        b => Module(new SRAMImpl(perBankSize, ptrWidth, UInt(p(DATA_WIDTH).W), "resultBank_" + b.toString))
     )
 
     val rdyBanks = Seq.tabulate(p(FETCH_WIDTH))(
         b => RegInit(0.U(perBankSize.W))
     )
+
     val hasBranchPredErrBanks = Seq.tabulate(p(FETCH_WIDTH))(
         b => RegInit(0.U(perBankSize.W))
     )
@@ -72,9 +95,72 @@ class ROB(implicit p: Parameters) extends Module {
     val IsLoadBanks = Seq.tabulate(p(FETCH_WIDTH))(
         b => RegInit(0.U(perBankSize.W))
     )
+
     val IsStoreBanks = Seq.tabulate(p(FETCH_WIDTH))(
         b => RegInit(0.U(perBankSize.W))
     )
+
+    robWbQueue.io.flush := io.commit_redirect.bits.flush
+
+    robWbQueue.io.aluResult := VecInit((0 until p(ALU_NUM)).map(i =>
+        PipeReg(io.aluResult(i), io.alu_stalls(i), io.commit_redirect.bits.flush)    
+    ))
+
+    robWbQueue.io.lduResult := VecInit((0 until p(LDU_NUM)).map(i => 
+        PipeReg(io.lduResult(i), io.ldu_stalls(i), io.commit_redirect.bits.flush)    
+    ))
+
+    robWbQueue.io.sysResult := VecInit((0 until p(SYS_ALU_NUM)).map(i => 
+        PipeReg(io.sysResult(i), io.sys_stalls(i), io.commit_redirect.bits.flush)    
+    ))
+
+    robWbQueue.io.multResult := VecInit((0 until p(MULT_NUM)).map(i => 
+        PipeReg(io.multResult(i), io.mult_stalls(i), io.commit_redirect.bits.flush)    
+    ))
+    
+    robWbQueue.io.divResult := VecInit((0 until p(DIV_NUM)).map(i => 
+        PipeReg(io.divResult(i), io.div_stalls(i), io.commit_redirect.bits.flush)    
+    ))
+
+    robWbQueue.io.remResult := VecInit((0 until p(DIV_NUM)).map(i => 
+        PipeReg(io.remResult(i), io.rem_stalls(i), io.commit_redirect.bits.flush)    
+    ))
+
+    io.alu_stalls := robWbQueue.io.alu_stalls
+    io.ldu_stalls := robWbQueue.io.ldu_stalls
+    io.sys_stalls := robWbQueue.io.sys_stalls
+    io.mult_stalls := robWbQueue.io.mult_stalls
+    io.div_stalls := robWbQueue.io.div_stalls
+    io.rem_stalls := robWbQueue.io.rem_stalls
+
+    for(b <- 0 until p(FETCH_WIDTH)) {
+        val rdybankRow = robWbQueue.io.rdyUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val flushPCBankRow = robWbQueue.io.flushPCUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val hasPredErrBankRow = robWbQueue.io.hasPredErrUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val resultBankRow = robWbQueue.io.resultUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val exceptionBankRow = robWbQueue.io.exceptionUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+
+        val enqBankRow = io.dispatch1_uops(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+
+        rdyBanks(b) := rdyBanks(b) | 
+            ((robWbQueue.io.rdyUpdateInfo(b).valid && robWbQueue.io.rdyUpdateInfo(b).rdy) << rdyBankRow) |
+            ~(io.dispatch1_uops(b).valid << enqBankRow)
+        
+        hasPredErrBanks(b) := hasPredErrBanks(b) | (
+                (robWbQueue.io.hasPredErrUpdateInfo(b).valid && 
+                    robWbQueue.io.rdyUpdateInfo(b).hasPredErr) << hasPredErrBankRow
+            ) | ~(io.dispatch1_uops(b).valid << enqBankRow)
+
+        flushPCBanks(b).io.wen := robWbQueue.io.flushPCUpdateInfo(b).valid
+        flushPCBanks(b).io.waddr := flushPCBankRow
+        flushPCBanks(b).io.wdata := robWbQueue.io.flushPCUpdateInfo(b).flushPC
+        flushPCBanks(b).io.mask := ~(0.U)(p(ADDR_WIDTH).W)
+
+        resultBanks(b).io.wen := robWbQueue.io.resultUpdateInfo(b).valid
+        resultBanks(b).io.waddr := resultBankRow
+        resultBanks(b).io.wdata := robWbQueue.io.resultUpdateInfo(b).flushPC
+        resultBanks(b).io.mask := ~(0.U)(p(ADDR_WIDTH).W)        
+    }
 
     // stage0: headPtr/tailPtr/robState change
     val commit0_redirect = WireInit(false.B)
@@ -86,6 +172,16 @@ class ROB(implicit p: Parameters) extends Module {
     val commit0_hasBranchPredErrs = VecInit((0 until p(FETCH_WIDTH)).map(b =>
         hasBranchPredErrBanks(b)(headPtr)
     ))
+
+    for(b <- 0 until p(FETCH_WIDTH)) {
+        flushPCBanks(b).io.raddr := headPtr
+        resultBanks(b).io.raddr := headPtr
+        robBanks(b).io.raddr := headPtr
+
+        flushPCBanks(b).io.en := !(reset.asBool)
+        resultBanks(b).io.en := !(reset.asBool)
+        robBanks(b).io.en := !(reset.asBool)
+    }
 
     val commit0_allow_commit = 
         commit0_rdys.asUInt.andR && // all commit items ready or not valid
@@ -101,7 +197,12 @@ class ROB(implicit p: Parameters) extends Module {
     ) {
         nextRobState := rollback
     }.elsewhen(
-        (robState === rollback) || // to do: add branch reset ready cond
+        (
+            robState === rollback && 
+            io.ftq_release_reqs.ready && 
+            io.commit2_load_raw_harvards.ready &&
+            io.commit_redirect.ready
+        ) || // to do: add branch reset ready cond
         (robState === normal && !commit0_redirect) // robState is normal and no redirect here
     ) {
         nextRobState := normal
@@ -117,57 +218,12 @@ class ROB(implicit p: Parameters) extends Module {
         Cat(tailPtr(ptrWidth - 1, 0), b.U(bankBits.W))
     ))
 
-    // update ROB with CDB Results
-    val totalWritePorts = p(ALU_NUM) + p(LDU_NUM) + p(MULT_NUM) + 
-        p(SYS_ALU_NUM) + p(DIV_NUM) * 2
-
-    val alu_rdy_mask = (0 until p(ALU_NUM)).map(i =>
-        io.aluResult(i).valid << io.aluResult(i).robLoc
-    )
-    val ldu_rdy_mask = (0 until p(LDU_NUM)).map(i => 
-        io.lduResult(i).valid << io.lduResult(i).robLoc 
-    )
-    val mult_rdy_mask = (0 until p(MULT_NUM)).map(i =>
-        io.multResult(i).valid << io.multResult(i).robLoc
-    )
-    val div_rdy_mask = (0 until p(DIV_NUM)).map(i =>
-        io.divResult(i).valid << io.divResult(i).robLoc
-    )
-    val rem_rdy_mask = (0 until p(DIV_NUM)).map(i =>
-        io.remResult(i).valid << io.remResult(i).robLoc
-    )
-    val sys_rdy_mask = (0 until p(SYS_ALU_NUM)).map(i =>
-        io.sysResult(i).valid << io.sysResult(i).robLoc
-    )    
-
-    val update_rdy_mask = alu_rdy_mask.reduce(_|_) |
-        ldu_rdy_mask.reduce(_|_) |
-        sys_rdy_mask.reduce(_|_) |
-        mult_rdy_mask.reduce(_|_) |
-        div_rdy_mask.reduce(_|_) |
-        rem_rdy_mask.reduce(_|_)
-
-    // update rdy banks
+    // update IsLoad/Store banks
     for(b <- 0 until p(FETCH_WIDTH)) {
-        rdyBanks(b) := rdyBanks(b) | update_rdy_mask(perBankSize * (b + 1) - 1, perBankSize * b)
         // enq item is false
         when(io.dispatch1_uops(b).valid) {
-            rdyBanks(b) := rdyBanks(b) & ~(1.U << io.inorder_locs(b)(p(ROBID_WIDTH) - 1, bankBits)).asUInt
             IsLoadBanks(b) := IsLoadBanks(b) | ((io.dispatch1_uops(b).opcode === OpcodeVal.LB).asUInt << io.inorder_locs(b)(p(ROBID_WIDTH) - 1, bankBits))
             IsStoreBanks(b) := IsStoreBanks(b) | ((io.dispatch1_uops(b).opcode === OpcodeVal.SB).asUInt << io.inorder_locs(b)(p(ROBID_WIDTH) - 1, bankBits))
-        }
-    }
-
-    val alu_pred_err_mask = (0 until p(ALU_NUM)).map(i =>
-        io.aluResult(i).hasPredErr << io.aluResult(i).robLoc
-    ).reduce(_|_)
-
-    // update hasBranchErrBanks
-    for(b <- 0 until p(FETCH_WIDTH)) {
-        hasBranchPredErrBanks(b) := hasBranchPredErrBanks(b) | alu_pred_err_mask(perBankSize * (b + 1) - 1, perBankSize * b)
-        // enq item is false
-        when(io.dispatch1_uops(b).valid) {
-            hasBranchPredErrBanks(b) := hasBranchPredErrBanks(b) & ~(1.U << io.inorder_locs(b)(p(ROBID_WIDTH) - 1, bankBits)).asUInt
         }
     }
     
@@ -181,8 +237,14 @@ class ROB(implicit p: Parameters) extends Module {
 
     // stage1: rob read headptr, carry the robState)
     val commit1_robState = RegNext(robState)
-    val commit1_uops = VecInit((0 until p(FETCH_WIDTH)).map(b =>
-        robBanks(b).read(headPtr).asTypeOf(new uOp)    
+    val commit1_uops = VecInit((0 until p(FETCH_WIDTH)).map(b => {
+        robBanks(b).io.rdata.asTypeOf(new uOp)
+    }))
+    val commit1_flushPCs = VecInit((0 until p(FETCH_WIDTH)).map(b => {
+        flushPCBanks(b).io.rdata
+    }))
+    val commit1_results = VecInit((0 until p(FETCH_WIDTH)).map(b => 
+        resultBanks(b).io.rdata    
     ))
     val commit1_hasBranchPredErrs = RegNext(commit0_hasBranchPredErrs)
     val commit1_redirect = RegNext(commit0_redirect)
@@ -199,6 +261,8 @@ class ROB(implicit p: Parameters) extends Module {
     // do inst commit and next rob state judge here
     val commit2_robState = RegNext(robState)
     val commit2_uops = RegNext(commit1_uops)
+    val commit2_flushPCs = RegNext(commit1_flushPCs)
+    val commit2_results = RegNext(commit1_results)
     val commit2_hasBranchPredErr = RegNext(commit1_hasBranchPredError)
     val commit2_branchPredErrIdx = RegNext(commit1_branchPredErrIdx)
     val commit2_allow_commit = RegNext(commit1_allow_commit)
@@ -220,7 +284,7 @@ class ROB(implicit p: Parameters) extends Module {
     // TO DO: get minIdx of exceptions occured
     when(commit2_minRedirectIdx === commit2_branchPredErrIdx) {
         io.commit_redirect.bits.flush_pc := 
-            commit2_uops(commit2_minRedirectIdx).branchPredInfo.target
+            commit2_flushPCs(commit2_minRedirectIdx)
     }
     io.commit_redirect.bits.pc := commit2_uops(commit2_minRedirectIdx).pc
 
@@ -246,7 +310,7 @@ class ROB(implicit p: Parameters) extends Module {
         io.freeRegIdBufferUpdate(i).valid := commit2_uops(i).HasRd
 
         io.freeRobIdBufferUpdate(i).robId := commit2_uops(i).rob_id
-        io.freeRegIdBufferUpdate(i).valid := commit2_uops(i).valid
+        io.freeRobIdBufferUpdate(i).valid := commit2_uops(i).valid
     }
 
     // commit allowed or rollback not over
@@ -265,9 +329,51 @@ class ROB(implicit p: Parameters) extends Module {
         tailPtr := tailPtr + 1.U    
     }
 
+    // enq
+    for(i <- 0 until bankNum) {
+        robBanks(i).io.en := !(reset.asBool)
+        robBanks(i).io.wen := false.B
+        robBanks(i).io.waddr := 0.U
+        robBanks(i).io.wdata := 0.U
+        robBanks(i).io.mask := ~(0.U)(io.dispatch1_uops(i).getWidth.W) 
+
+        when(io.dispatch1_uops(i).valid && canEnq) {
+            robBanks(i).io.wen := true.B
+            robBanks(i).io.waddr := tailPtr
+            robBanks(i).io.wdata := io.dispatch1_uops(i).asUInt
+            robBanks(i).io.mask := ~(0.U)(io.dispatch1_uops(i).getWidth.W)           
+        }
+    }
+
+    io.ftq_release_reqs.valid := commit2_allow_commit
+    for(i <- 0 until p(FETCH_WIDTH)) {
+        io.ftq_release_reqs.bits(i).valid := commit2_uops(i).valid // means at rob top, no matter branch or not
+        io.ftq_release_reqs.bits(i).FTQId := commit2_uops(i).FTQId
+    }
+
     // do commit here, may interect with emulator
-    when(commit2_allow_commit) {
-        
+    if(p(SIM_FLAG)) {
+        val commit_api = Module(new CommitAPI)
+        commit_api.io.valids := Mux(
+            commit2_allow_commit, 
+            VecInit(commit2_uops.map(_.valid)),
+            VecInit((0 until p(FETCH_WIDTH)).map(_ => false.B))
+        )
+        commit_api.io.pcs := Mux(
+            commit2_allow_commit, 
+            VecInit(commit2_uops.map(_.pc)),
+            VecInit((0 until p(FETCH_WIDTH)).map(_ => 0.U(p(ADDR_WIDTH).W)))
+        )    
+        commit_api.io.rds := Mux(
+            commit2_allow_commit, 
+            VecInit(commit2_uops.map(_.rd)),
+            VecInit((0 until p(FETCH_WIDTH)).map(_ => 0.U(p(AREG_WIDTH).W)))
+        )
+        commit_api.io.pds := Mux(
+            commit2_allow_commit, 
+            VecInit(commit2_uops.map(_.pd)),
+            VecInit((0 until p(FETCH_WIDTH)).map(_ => 0.U(p(PREG_WIDTH).W)))
+        )
     }
 }
 

@@ -17,4 +17,5 @@ class NullPredictor(implicit p: Parameters) extends Predictor {
 
         io.if1_predict(i) := 0.U.asTypeOf(new PredictorRespInfo)
     }
+    io.update.ready := true.B
 }

@@ -39,6 +39,9 @@ case object UseRV64I extends FlagConfig
 
 case object UseTLB extends FlagConfig
 
+case object FTQ_SIZE extends Field[Int]
+case object CSR_ID_WIDTH extends Field[Int]
+
 class BaseConfig extends Config(
     (site, here, up) => {
         case FETCH_WIDTH => 4
@@ -56,12 +59,13 @@ class BaseConfig extends Config(
         case LDU_NUM => 2
         case STU_NUM => 2
         case SYS_ALU_NUM => 1
-        case ALUIQ_SIZE => 8
+        case ALUIQ_SIZE => 16
         case LDUIQ_SIZE => 8
         case STUIQ_SIZE => 8
         case SYSIQ_SIZE => 4
         case SIM_FLAG => true
         case UseTLB => false
+        case CSR_ID_WIDTH => 12
     }
 )
 
@@ -78,6 +82,7 @@ class BaseRV32EConfig extends Config(
             case UseRV32I => false
             case UseRV32IM => false
             case UseRV64I => false
+            case FTQ_SIZE => (1 << (site(ROBID_WIDTH) - 2))
         }
     )
 )
@@ -95,6 +100,7 @@ class BaseRV32IConfig extends Config(
             case UseRV32I => true
             case UseRV32IM => false
             case UseRV64I => false
+            case FTQ_SIZE => (1 << (site(ROBID_WIDTH) - 2))
         }
     )
 )
@@ -112,6 +118,7 @@ class BaseRV32IMConfig extends Config(
             case UseRV32I => false
             case UseRV32IM => true
             case UseRV64I => false
+            case FTQ_SIZE => (1 << (site(ROBID_WIDTH) - 2))
         }
     )
 )
@@ -129,6 +136,7 @@ class BaseRV64IConfig extends Config(
             case UseRV32I => false
             case UseRV32IM => false
             case UseRV64I => true
+            case FTQ_SIZE => (1 << (site(ROBID_WIDTH) - 2))
         }
     )
 )

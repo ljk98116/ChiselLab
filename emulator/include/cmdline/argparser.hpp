@@ -5,6 +5,7 @@
 #include <string>
 
 namespace emulator {
+  extern std::string dut_model_path;
   class ArgParser {
     public:
       static ArgParser Instance() {

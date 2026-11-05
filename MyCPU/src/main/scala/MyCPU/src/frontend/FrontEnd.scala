@@ -9,6 +9,7 @@ import MyCPU.frontend.BPU._
 import MyCPU.frontend.BPU.predictors._
 import org.chipsalliance.cde.config._
 import MyCPU.utils._
+import firrtl.ir.DefClass
 
 class FrontEnd(implicit p: Parameters) extends Module {
     // if0 stage: generate fetch pc, access L0 & L1 BTB
@@ -18,7 +19,6 @@ class FrontEnd(implicit p: Parameters) extends Module {
     // if3 stage: gen redirect
     // if4 stage: write insts & valid bits & branch pred result
     // if5 stage: send insts to middle end
-
     // use l0 btb res & l1 btb res to generate next pred target
     // use final pred target to access RAS, piplined l0 pred result
     // l0 jump but l1 not jump, not save icache request, redirect to l1 pred target
@@ -27,12 +27,9 @@ class FrontEnd(implicit p: Parameters) extends Module {
         val icache_stall_req = Input(Bool())
         val stall_from_backpipe = Input(Bool())
         // from wb1 stage
-        val commit_redirect = Input(new CommitUpdateInfo)
-        // from wb1 stage
-        val wb1_l1_btb_update = Input(Vec(p(FETCH_WIDTH), new L1BTBUpdateInfo))
-        val wb1_predictor_update = Input(Vec(p(FETCH_WIDTH), new PredictorUpdateInfo))
-        // to commit stage
-        val wb1_predictor_enqReady = Output(Bool())
+        val commit_redirect = Flipped(DecoupledIO(new CommitUpdateInfo))
+        val wb1_l1_btb_update = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new L1BTBUpdateInfo)))
+        val wb1_predictor_update = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new PredictorUpdateInfo)))
         // to iTLB
         val if0_itlb_req = Output(Vec(p(FETCH_WIDTH), new ITLBReqInfo))
         // from iTLB
@@ -58,36 +55,18 @@ class FrontEnd(implicit p: Parameters) extends Module {
         val if5_inst = Output(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
         val if5_instValid = Output(Vec(p(FETCH_WIDTH), Bool()))
         val if5_br_pred_info_vec = Output(Vec(p(FETCH_WIDTH), new BranchPredInfo))
-        val canEnq = Output(Bool())
         // debug
         val if2_pc_vec = Output(Vec(p(FETCH_WIDTH), UInt(p(ADDR_WIDTH).W)))
         val if2_valid_vec = Output(Vec(p(FETCH_WIDTH), Bool()))
-        val btbaccessCount = Output(UInt(64.W))
-        val l0btbhitCount = Output(UInt(64.W))
-        val l1btbhitCount = Output(UInt(64.W))
-        val refGHR = Input(UInt(p(GShareParamKey).BPUPredictorGlobalHistoryBits.W))
         // debug
         val pushCount = Output(UInt(32.W))
         val popCount = Output(UInt(32.W))
     })
 
-    dontTouch(io.refGHR)
-
-    // debug counter
-    val btbaccessCount = RegInit(0.U(64.W))
-    val l0btbhitCount = RegInit(0.U(64.W))
-    val l1btbhitCount = RegInit(0.U(64.W))
-
-    io.btbaccessCount := btbaccessCount
-    io.l0btbhitCount := l0btbhitCount
-    io.l1btbhitCount := l1btbhitCount
-
     val l0_btb = Module(new L0BTB)
     val l1_btb = Module(new L1BTB)
     val predictor = Module(new GSharePredictor)
     val ras = Module(new RAS)
-
-    val pred_wb_queue = Module(new PredictorWbQueue(32))
     val inst_buffer = Module(new InstBuffer(p(FETCH_WIDTH)))
 
     val offsetBits = p(FETCH_OFFSET)
@@ -99,7 +78,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val if3_redirect = WireInit(0.U.asTypeOf(new IF3RedirectInfo))
     val if0_redirect = WireInit(0.U.asTypeOf(new L0BTBRespInfo))
 
-    val flush = io.commit_redirect.flush
+    val flush = io.commit_redirect.bits.flush
     val if1_flush = flush || if3_redirect.redirect
     val if2_flush = flush || if3_redirect.redirect
     val if3_flush = flush
@@ -107,30 +86,24 @@ class FrontEnd(implicit p: Parameters) extends Module {
     io.if1_flush := if1_flush
     io.if2_flush := if2_flush
     
+    io.commit_redirect.ready := io.commit_redirect.valid && io.commit_redirect.bits.flush
     // commit_redirect because of branch mispred ?
     // if0 stall 4 period
     val misPredPenaltyCounter = RegInit(0.U(3.W))
     misPredPenaltyCounter := Mux(
-        io.commit_redirect.flush, 
+        io.commit_redirect.bits.flush, 
         4.U, 
         Mux(misPredPenaltyCounter === 0.U, misPredPenaltyCounter, misPredPenaltyCounter - 1.U)
     )
 
     // wb1 stage
-    val wb1_l1_btb_update = WireInit(VecInit(
-        Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new L1BTBUpdateInfo))
-    ))
-    val wb1_pred_update = WireInit(VecInit(
-        Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new PredictorUpdateInfo))
-    ))
+    l1_btb.io.update.bits := io.wb1_l1_btb_update.bits
+    l1_btb.io.update.valid := io.wb1_l1_btb_update.valid
+    io.wb1_l1_btb_update.ready := l1_btb.io.update.ready
 
-    pred_wb_queue.io.flush := false.B
-    pred_wb_queue.io.enq := io.wb1_predictor_update
-
-    io.wb1_predictor_enqReady := pred_wb_queue.io.enqReady
-
-    l1_btb.io.update := io.wb1_l1_btb_update
-    predictor.io.update := pred_wb_queue.io.deq
+    predictor.io.update.bits := io.wb1_predictor_update.bits
+    predictor.io.update.valid := io.wb1_predictor_update.valid
+    io.wb1_predictor_update.ready := predictor.io.update.ready
 
     // if0 stage
     val pc = RegInit("h80000000".U(p(ADDR_WIDTH).W))
@@ -170,16 +143,14 @@ class FrontEnd(implicit p: Parameters) extends Module {
     io.if2_stall := if2_stall
 
     // predictor use l0 btb hit to pred if1 GHRSpec
-    predictor.io.commit_flush := io.commit_redirect.flush
-    predictor.io.if2_flush := io.commit_redirect.flush | if3_redirect.redirect
-    predictor.io.if1_flush := io.commit_redirect.flush | if3_redirect.redirect
+    predictor.io.commit_flush := io.commit_redirect.bits.flush
+    predictor.io.if2_flush := io.commit_redirect.bits.flush | if3_redirect.redirect
+    predictor.io.if1_flush := io.commit_redirect.bits.flush | if3_redirect.redirect
     predictor.io.if0_stall := if0_stall
     predictor.io.if1_stall := if1_stall
     predictor.io.if2_stall := if2_stall
     predictor.io.if2_predecode := io.if2_predecode
     predictor.io.if3_redirect := if3_redirect
-
-    btbaccessCount := btbaccessCount + PopCount(if0_ReqValid)
 
     val pcLocs = WireInit(VecInit(
         Seq.tabulate(p(FETCH_WIDTH))(
@@ -211,20 +182,20 @@ class FrontEnd(implicit p: Parameters) extends Module {
         predictor.io.if0_req(i).valid := if0_ReqValid(i)
     }
 
-    when(io.commit_redirect.flush) {
-        nextIsCall := io.commit_redirect.isCall
-        nextIsReturn := io.commit_redirect.isReturn
-        nextRASTopPtr := io.commit_redirect.rasTopPtr
+    when(io.commit_redirect.bits.flush) {
+        nextIsCall := io.commit_redirect.bits.isCall
+        nextIsReturn := io.commit_redirect.bits.isReturn
+        nextRASTopPtr := io.commit_redirect.bits.rasTopPtr
         nextRASRedirect := true.B
-        nextRASRedirectPC := io.commit_redirect.pc
+        nextRASRedirectPC := io.commit_redirect.bits.pc
     }
 
     dontTouch(redirectPC)
     dontTouch(if3_redirect)
     dontTouch(if0_redirect)
 
-    when(io.commit_redirect.flush) {
-        redirectPC := io.commit_redirect.flush_pc
+    when(io.commit_redirect.bits.flush) {
+        redirectPC := io.commit_redirect.bits.flush_pc
     }.elsewhen(if3_redirect.redirect) {
         redirectPC := if3_redirect.target
     }.elsewhen(if0_redirect.valid) {
@@ -239,7 +210,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
     if0_redirect := l0_btb.io.resp
 
     pc := Mux(
-        io.commit_redirect.flush | if3_redirect.redirect | if0_redirect.valid, 
+        io.commit_redirect.bits.flush | if3_redirect.redirect | if0_redirect.valid, 
         redirectPC,
         nextPC
     )
@@ -285,7 +256,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
     } else {
         val paWire = WireInit(0.U.asTypeOf(new PhysicalAddress))
         // When not using a TLB, derive a PhysicalAddress from the request PC
-        paWire.bits := if1_ReqVec(0) - "h80000000".U
+        paWire.bits := if1_ReqVec(0)
         paWire
     }
 
@@ -574,8 +545,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
     }
 
     // if4 stage get final branch result and write into instBuffer
-    io.canEnq := inst_buffer.io.canEnq
-    inst_buffer.io.flush := io.commit_redirect.flush
+    inst_buffer.io.flush := io.commit_redirect.bits.flush
     inst_buffer.io.stall := io.stall_from_backpipe
 
     inst_buffer.io.if4_pc_i := if4_ReqVec
@@ -606,23 +576,6 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val if3_predecode = PipeReg(io.if2_predecode, if3_stall, if3_flush)
     val if4_predecode = PipeReg(if3_predecode, if4_stall, flush)
     val if5_predecode = PipeReg(if4_predecode, io.stall_from_backpipe, flush)
-
-    when(if1_l0_btb_hit.asUInt.orR) {
-        l0btbhitCount := l0btbhitCount + PopCount(if1_l0_btb_hit)
-    }
-
-    when(if5_l1_btb_hit.asUInt.orR) {
-        val l1_btb_hit_mask = WireInit(VecInit(
-            Seq.fill(p(FETCH_WIDTH))(false.B)
-        ))
-        for(i <- 0 until p(FETCH_WIDTH)) {
-            l1_btb_hit_mask(i) := 
-                (if5_predecode(i).isCall || if5_predecode(i).isReturn || if5_predecode(i).isConditionalBranch) && 
-                if5_l1_btb_hit(i) &&
-                io.if5_instValid(i)
-        }
-        l1btbhitCount := l1btbhitCount + PopCount(l1_btb_hit_mask)
-    }
 
     io.pushCount := ras.io.pushCount
     io.popCount := ras.io.popCount

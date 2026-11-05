@@ -54,7 +54,7 @@ class ALU(implicit p: Parameters) extends Module {
     )
     
     io.result.branchPredInfo := io.alu_item.branchPredInfo
-    io.result.realTarget := brTarget
+    io.result.flush_pc := brTarget
     io.result.hasPredErr := 
         (io.alu_item.branchPredInfo.taken ^ brJump) ||
         (brTarget =/= io.alu_item.branchPredInfo.target)
@@ -70,4 +70,5 @@ class ALU(implicit p: Parameters) extends Module {
     io.result.result := result
     io.result.pd := io.alu_item.pd
     io.result.robLoc := io.alu_item.robLoc
+    io.result.FTQId := io.alu_item.FTQId
 }

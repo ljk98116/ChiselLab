@@ -16,6 +16,11 @@ class IF3RedirectInfo(implicit p: Parameters) extends Bundle {
     val rasTopPtr = UInt(log2Ceil(p(RASParam).RASSize + 1).W)
 }
 
+class FTQReleaseReq(implicit p: Parameters) extends Bundle with HasValid {
+    val valid = Bool()
+    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
+}
+
 class BranchPredInfo(implicit p: Parameters) extends Bundle with HasValid {
     val valid = Bool()
     val isCall = Bool()
@@ -25,6 +30,10 @@ class BranchPredInfo(implicit p: Parameters) extends Bundle with HasValid {
     val counter = UInt(2.W)
     val taken = Bool()
 
+    def IsBranch: Bool = {
+        return isCall || isReturn || isCond
+    }
+    
     val BPUPredictorGlobalHistoryBits = GetBPUPredictorGlobalHistoryBits
     def GetBPUPredictorGlobalHistoryBits: Int = {
         if(p(UseGShare)) return p(GShareParamKey).BPUPredictorGlobalHistoryBits
