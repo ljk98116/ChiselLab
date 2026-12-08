@@ -29,10 +29,7 @@ class BranchPredInfo(implicit p: Parameters) extends Bundle with HasValid {
     val target = UInt(p(ADDR_WIDTH).W)
     val counter = UInt(2.W)
     val taken = Bool()
-
-    def IsBranch: Bool = {
-        return isCall || isReturn || isCond
-    }
+    val isBranch = Bool()
     
     val BPUPredictorGlobalHistoryBits = GetBPUPredictorGlobalHistoryBits
     def GetBPUPredictorGlobalHistoryBits: Int = {

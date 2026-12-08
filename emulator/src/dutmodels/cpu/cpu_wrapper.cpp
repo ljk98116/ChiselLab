@@ -59,7 +59,6 @@ namespace emulator {
       GETDUTSYM(get_dut_gprs);
       GETDUTSYM(get_dut_csr);
       GETDUTSYM(read_dut_mem);
-      GETDUTSYM(get_dut_rat);
       GETDUTSYM(dut_clock_step);
       GETDUTSYM(get_dut_commit_infos);
     }
@@ -130,13 +129,6 @@ namespace emulator {
     return false;
   }
 
-  bool get_dut_rat(int hart_id, std::unordered_map<size_t, unsigned long long> &dut_rat) {
-    if(cpu_wrapper_->get_dut_rat) {
-      return cpu_wrapper_->get_dut_rat(hart_id, dut_rat);
-    }
-    return false;
-  }
-
   bool dut_clock_step() {
     if(cpu_wrapper_->dut_clock_step) {
       return cpu_wrapper_->dut_clock_step();
@@ -152,12 +144,24 @@ namespace emulator {
     return false;
   }
 
-  static void print_dut_gprs() {
-
+  static void print_dut_gprs(int hart_id = 0) {
+    assert(hart_id <= MAX_HART_ID);
+    for(int i=0;i<32;++i) {
+      printf("GPR [%s]: 0x%016llx ", regnames[i], dut_gprs[hart_id][i]);
+      if(i % 4 == 3) {
+        printf("\n");
+      }
+    }
   }
 
-  static void print_ref_gprs() {
-
+  static void print_ref_gprs(int hart_id = 0) {
+    assert(hart_id <= MAX_HART_ID);
+    for(int i=0;i<32;++i) {
+      printf("GPR [%s]: 0x%016llx ", regnames[i], spike_gprs_[hart_id][i]);
+      if(i % 4 == 3) {
+        printf("\n");
+      }
+    }
   }
 
   void CPUWrapper::CPUThread(void *ptr) {
@@ -180,21 +184,26 @@ namespace emulator {
     int steps_after_last_commit = 0;
 
     bool halt = false;
+    int step = 0;
     while(!self->stop_ && !halt) {
       // current emu only supports 1 core
       if(self->get_dut_commit_infos) {
         self->get_dut_commit_infos(0, commit_nums[0], commit_pcs[0]);
       }
-      
+      else {
+        std::cout << "[FATAL]: can not get dut commit infos" << std::endl;
+      }
+
       if(commit_nums[0] > 0) {
         steps_after_last_commit = 0;
       }
 
       // update commit states
-      for(auto& csr_id: supported_csr_ids) {
+      for(auto& csr_id_: supported_csr_ids) {
         if(self->get_dut_csr == nullptr) {
           continue;
         }
+        int csr_id = (int)csr_id_;
         auto csr = self->get_dut_csr(0, csr_id);
         csrs[0][csr_id] = csr;
       }
@@ -203,13 +212,9 @@ namespace emulator {
         self->get_dut_gprs(0, dut_gprs[0], 32);
       }
 
-      if(self->get_dut_rat) {
-        self->get_dut_rat(0, rats[0]);
-      }
-
-      // InstInfo infos[MAX_FETCH_WIDTH];
-      // memset(infos, 0, sizeof(InstInfo) * MAX_FETCH_WIDTH);
-      // // record traces
+      InstInfo infos[MAX_FETCH_WIDTH];
+      memset(infos, 0, sizeof(InstInfo) * MAX_FETCH_WIDTH);
+      // record traces
       // for(int i = 0; i < commit_nums[0]; ++i) {
       //   uint64_t insn = 0;
       //   if(self->read_dut_mem) {
@@ -226,47 +231,45 @@ namespace emulator {
       //   // to do, mtrace and ftrace
       // }
 
-      // // call ref model while in difftest mode
-      // // check error then fall into halt
-      // if(emu_mode_ == Mode::DIFF_TEST) {
-      //   bool fail = false;
-      //   // check pc equal
-      //   for(int i = 0; i < commit_nums[0] && !fail; ++i) {
-      //     spike_step(0, 1);
-      //     auto spike_pc = get_spike_pc(0);
-      //     if(spike_pc != commit_pcs[0][i]) {
-      //       printf("[ERROR]: difftest fail because pcs are different: [ref/dut] is 0x%llx/0x%llx\n", 
-      //         spike_pc, commit_pcs[0][i]);
-      //       fail = true;
-      //     }
-      //   }
-      //   // check gpr equal
-      //   get_spike_gprs(0, spike_gprs_[0], 32);
-      //   if(memcmp(spike_gprs_[0], dut_gprs[0], sizeof(uint64_t) * 32) != 0) {
-      //     printf("[ERROR]: difftest fail because gprs are different\n");
-      //     printf("REF SPIKE GPRS:\n");
-      //     print_ref_gprs();
-      //     printf("DUT GPRS:\n");
-      //     print_dut_gprs();
-      //     fail = true;          
-      //   }
+      // call ref model while in difftest mode
+      // check error then fall into halt
+      if(emu_mode_ == Mode::DIFF_TEST && commit_nums[0] > 0) {
+        bool fail = false;
+        // check pc equal
+        for(int i = 0; i < commit_nums[0] && !fail; ++i) {
+          spike_step(0, 1);
+        }
+        // check gpr equal
+        get_spike_gprs(0, spike_gprs_[0], 32);
+        if(memcmp(spike_gprs_[0], dut_gprs[0], sizeof(uint64_t) * 32) != 0) {
+          printf("[ERROR]: difftest fail because gprs are different\n");
+          printf("REF SPIKE GPRS:\n");
+          print_ref_gprs();
+          printf("DUT GPRS:\n");
+          print_dut_gprs();
+          fail = true;          
+        }
 
-      //   // check csrs equal
-      //   for(auto& csr_id : supported_csr_ids) {
-      //     auto dut_value = csrs[0][csr_id];
-      //     auto spike_value = get_spike_csr(0, csr_id);
-      //     if(dut_value != spike_value) {
-      //       fail = true;
-      //       printf("[ERROR]: difftest failed at csr check: ref is 0x%llx, dut is 0x%llx\n",
-      //         spike_value, dut_value
-      //       );
-      //       break;
-      //     }
-      //   }
-      //   if(fail) {
-      //     halt = true;
-      //   }
-      // }
+        // check csrs equal
+        for(auto& csr_id : supported_csr_ids) {
+          auto dut_value = csrs[0][csr_id];
+          auto spike_value = get_spike_csr(0, csr_id);
+          if(dut_value != spike_value) {
+            fail = true;
+            printf("[ERROR]: difftest failed at csr check: ref is 0x%llx, dut is 0x%llx\n",
+              spike_value, dut_value
+            );
+            break;
+          }
+        }
+        if(fail) {
+          halt = true;
+        }
+        else {
+          std::cout << "[INFO]: difftest pass at " << step << 
+           ", with first commit pc: 0x" << std::hex << commit_pcs[0][0] << std::dec << std::endl;
+        }
+      }
 
       // dut continue exec
       if(!self->dut_clock_step()) {
@@ -285,6 +288,7 @@ namespace emulator {
         halt = true;
         std::cout << "[ERROR]: commit timeout for 100 clock steps" << std::endl;
       }      
+      ++step;
     }
 
     // print last commited pcs and insts
@@ -292,9 +296,9 @@ namespace emulator {
     // print stats
     // print memtrace, itrace, ftrace
     self->exec_ = false;
+    self->dut_deinit();
     if(halt) {
       std::cout << "[ERROR]: something wrong happened, halt current program..." << std::endl;
-      self->dut_deinit();
       std::cout << "[INFO]: dut deinit done" << std::endl;
       return;
     }

@@ -13,6 +13,7 @@ class CommitUpdateInfo(implicit p: Parameters) extends Bundle {
     val isCall = Bool()
     val isReturn = Bool()
     val rasTopPtr = UInt(log2Ceil(p(RASParam).RASSize + 1).W)
+    val redirectIdx = UInt(log2Ceil(p(FETCH_WIDTH)).W)
 }
 
 class ROBTargetUpdateInfo(implicit p: Parameters) extends Bundle {

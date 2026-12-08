@@ -406,10 +406,11 @@ class FrontEndBranchPredTest extends AnyFreeSpec with ChiselScalatestTester {
 
         dut.io.icache_stall_req.poke(false.B)
         dut.io.stall_from_backpipe.poke(false.B)
-        dut.io.if5_icache_refill_resp.valid.poke(false.B)
-        dut.io.if5_icache_refill_resp.pa.bits.poke(0.U)
-        for (i <- 0 until p(L1CacheLineLength))
-          dut.io.if5_icache_refill_resp.data(i).poke(0.U)
+        dut.io.if5_inst_ready.poke(false.B)
+        for(i <- 0 until p(L1CacheLineLength)) {
+          dut.io.if5_cacheline(i).poke(0.U)
+          dut.io.if5_meta_info(i).poke(0.U.asTypeOf(new ICacheBranchMetaInfo))
+        }
         dut.io.if5_mshr_id.poke(0.U)
         dut.io.if5_mshr_id_valid.poke(false.B)
         dut.io.if2_icache_hit.poke(true.B)

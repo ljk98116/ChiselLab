@@ -80,7 +80,7 @@ class ALUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
     val branchPredInfo = new BranchPredInfo
-    val FTQId = UInt(ptrWidth.W)
+    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
 }
 
 class LDUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
@@ -109,6 +109,10 @@ class STUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
 }
 
 class SYSEXUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
+    val bankNum = p(FETCH_WIDTH)
+    val perBankSize = (p(FTQ_SIZE) + bankNum - 1) / bankNum
+    val ptrWidth = log2Ceil(perBankSize)
+
     val valid = Bool()
     val pc = UInt(p(ADDR_WIDTH).W)
     val imm = UInt(p(DATA_WIDTH).W)
@@ -121,6 +125,8 @@ class SYSEXUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
     val branchPredInfo = new BranchPredInfo
     val ps1_data = UInt(p(DATA_WIDTH).W)  
     val ps2_data = UInt(p(DATA_WIDTH).W)
+    val rs1 = UInt(p(AREG_WIDTH).W)
+    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
 }
 
 class IntegerUnitInputInfo(implicit p: Parameters) extends Bundle with HasValid {

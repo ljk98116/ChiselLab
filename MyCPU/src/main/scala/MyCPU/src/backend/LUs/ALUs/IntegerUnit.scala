@@ -17,18 +17,18 @@ class IntegerUnit(implicit p: Parameters) extends Module {
     val sign_bits = WireInit(0.U(2.W))
     val less_than = WireInit(false.B)
 
-    sign_bits := Cat(
-        io.integer_input_info.data1(p(DATA_WIDTH)-1), 
-        io.integer_input_info.data2(p(DATA_WIDTH)-1)
-    )
-
     val op1 = io.integer_input_info.data1
     val op2 = Mux(io.integer_input_info.is_i_type, io.integer_input_info.imm, io.integer_input_info.data2)
 
+    sign_bits := Cat(
+        op1(p(DATA_WIDTH)-1), 
+        op2(p(DATA_WIDTH)-1)
+    )
+
     switch(sign_bits) {
         is("b00".U, "b11".U) {
-            less_than := io.integer_input_info.data1(p(DATA_WIDTH) - 2, 0) < 
-                io.integer_input_info.data2(p(DATA_WIDTH) - 2, 0)
+            less_than := op1(p(DATA_WIDTH) - 2, 0) < 
+                op2(p(DATA_WIDTH) - 2, 0)
         }
         is("b01".U) {
             less_than := false.B
@@ -45,29 +45,29 @@ class IntegerUnit(implicit p: Parameters) extends Module {
         is(Funct3Val.ADD) {
             switch(io.integer_input_info.funct7) {
                 is(Funct7Val.ADD) {
-                    result := io.integer_input_info.data1 + io.integer_input_info.data2
+                    result := op1 + op2
                 }
                 is(Funct7Val.SUB) {
-                    result := io.integer_input_info.data1 - io.integer_input_info.data2
+                    result := op1 - op2
                 }
             }
         }
 
         is(Funct3Val.SLL) {
-            result := io.integer_input_info.data1 << io.integer_input_info.data2(4, 0)
+            result := op1 << op2(4, 0)
         }
 
         is(Funct3Val.SRL) {
             switch(io.integer_input_info.funct7) {
                 is(Funct7Val.SRL) {
-                    result := io.integer_input_info.data1 >> io.integer_input_info.data2(4, 0)
+                    result := op1 >> op2(4, 0)
                 }
                 is(Funct7Val.SRA) {
                     result := Mux(
-                        io.integer_input_info.data1(31), 
-                        (io.integer_input_info.data1 >> io.integer_input_info.data2(4, 0)) & 
+                        op1(31), 
+                        (op1 >> op2(4, 0)) & 
                         ~(0.U)(p(DATA_WIDTH).W) , 
-                        io.integer_input_info.data1 >> io.integer_input_info.data2(4, 0))
+                        op1 >> op2(4, 0))
                 }
             }
         }
@@ -77,23 +77,27 @@ class IntegerUnit(implicit p: Parameters) extends Module {
         }
 
         is(Funct3Val.SLTU) {
-            result := Mux(io.integer_input_info.data1 < io.integer_input_info.data2, 1.U, 0.U)
+            result := Mux(op1 < op2, 1.U, 0.U)
         }
 
         is(Funct3Val.XOR) {
-            result := io.integer_input_info.data1 ^ io.integer_input_info.data2
+            result := op1 ^ op2
         }
 
         is(Funct3Val.OR) {
-            result := io.integer_input_info.data1 | io.integer_input_info.data2
+            result := op1 | op2
         }
 
         is(Funct3Val.AND) {
-            result := io.integer_input_info.data1 & io.integer_input_info.data2
+            result := op1 & op2
         }
     }
 
     when(io.integer_input_info.is_auipc) {
+        result := io.integer_input_info.imm + io.integer_input_info.pc
+    }
+    
+    when(io.integer_input_info.is_lui) {
         result := io.integer_input_info.imm
     }
     

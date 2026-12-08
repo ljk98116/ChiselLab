@@ -86,13 +86,6 @@ namespace emulator {
     }
   }
 
-  void Parser::print_rats(int hart_id) {
-    assert(hart_id <= MAX_HART_ID);
-    for(auto& p: rats[hart_id]) {
-      printf("RAT [%ld]: 0x%llx\n", p.first, p.second);
-    }
-  }
-
   void Parser::print_cache_stats(int hart_id) {
     assert(hart_id <= MAX_HART_ID);
   }
@@ -110,9 +103,6 @@ namespace emulator {
     }
     else if(token == "ftrace") {
       print_ftrace(0);
-    }
-    else if(token == "rats") {
-      print_rats(0);
     }
     else if(token == "cache") {
       print_cache_stats(0);
@@ -146,7 +136,6 @@ namespace emulator {
       print_itrace(0);
       print_mtrace(0);
       print_ftrace(0);
-      print_rats(0);
       print_cache_stats(0);
       print_bpu_stats(0);
     }

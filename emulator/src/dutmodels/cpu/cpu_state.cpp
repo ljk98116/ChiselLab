@@ -2,11 +2,43 @@
 
 namespace emulator {
   enum class CSRID : int32_t {
-    mtvec = 0x305
+    stvec = 0x105,
+    satp = 0x180,
+
+    mstatus = 0x300,
+    medeleg = 0x302,
+    mideleg = 0x303,
+    mie = 0x304,
+    mtvec = 0x305,
+
+    mepc = 0x341,
+    mcause = 0x342,
+
+    pmpcfg0 = 0x3A0,
+    pmpaddr0 = 0x3B0,
+
+    mnstatus = 0x744,
+
+    mhartid = 0xF14,
   };
 
-  std::vector<int> supported_csr_ids = {
-    (int)CSRID::mtvec
+  std::vector<CSRID> supported_csr_ids = {
+    CSRID::stvec,
+    CSRID::satp,
+
+    CSRID::mstatus,
+    CSRID::medeleg,
+    CSRID::mideleg,
+    CSRID::mie,
+    CSRID::mtvec,
+
+    CSRID::mepc,
+    CSRID::mcause,
+
+    CSRID::pmpcfg0,
+    CSRID::pmpaddr0,
+    CSRID::mnstatus,
+    CSRID::mhartid
   };
 
   size_t commit_nums[MAX_HART_ID + 1];
@@ -17,6 +49,5 @@ namespace emulator {
   std::vector<ElfSymInfo> dut_dynsymtab;
 
   std::unordered_map<size_t, unsigned long long> csrs[MAX_HART_ID + 1];
-  std::unordered_map<size_t, unsigned long long> rats[MAX_HART_ID + 1];
   std::deque<InstInfo> itrace, mtrace, ftrace;
 }

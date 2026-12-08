@@ -136,6 +136,8 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
     val wb2_update = RegNext(io.update.bits)
     val wb3_update = RegNext(wb2_update)
 
+    val wb2_valid = RegNext(io.update.valid)
+    val wb3_valid = RegNext(wb2_valid)
     // update PHT
     // ----------- 先把所有 i 的信息整理成 Vec -----------
 
@@ -193,7 +195,7 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
     }
 
     // now update done
-    io.update.ready := RegNext(wb3_valid_vec.asUInt.orR)
+    io.update.ready := RegNext(wb3_valid_vec.asUInt.orR && wb3_valid)
 
     // ----------- 按 bank 做仲裁（关键） -----------
     for (b <- 0 until fetchWidth) {

@@ -241,6 +241,7 @@ class L1BTB(implicit p: Parameters) extends Module {
             }
         }
     }
+
     // notify update done
-    io.update.ready := true.B
+    io.update.ready := io.update.valid
 }   

@@ -22,7 +22,7 @@ class DecodeStage(implicit p: Parameters) extends Module {
         val if5_inst_i = Input(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
         val if5_instValid_i = Input(Vec(p(FETCH_WIDTH), Bool()))
         val if5_br_pred_info_vec_i = Input(Vec(p(FETCH_WIDTH), new BranchPredInfo))
-        val FTQIds = Input(Vec(p(FETCH_WIDTH), UInt(ptrWidth.W)))
+        val FTQIds = Input(Vec(p(FETCH_WIDTH), UInt(p(FTQ_SIZE).W)))
         // to rename stage
         val decodeRes_o = Output(Vec(p(FETCH_WIDTH), new DecodeResultBundle))
         val br_pred_info_vec = Output(Vec(p(FETCH_WIDTH), new BranchPredInfo))
@@ -99,6 +99,9 @@ class DecodeStage(implicit p: Parameters) extends Module {
                 is(OpcodeVal.CSR) {
                     decodeRes(i).HasRd := true.B
                     decodeRes(i).imm := Cat(Fill(20, false.B), insts(i)(31, 20))
+                    decodeRes(i).HasRs1 := insts(i)(14, 12) === Funct3Val.CSRRW ||
+                        insts(i)(14, 12) === Funct3Val.CSRRS || 
+                        insts(i)(14, 12) === Funct3Val.CSRRC
                 }
             }
         }.otherwise {

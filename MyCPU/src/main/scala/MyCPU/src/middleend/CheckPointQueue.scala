@@ -19,9 +19,27 @@ class CheckPointQueue(size: Int)(implicit p: Parameters) extends Module {
 
     val queue = Module(new MultiPortQueueNW1R(size, p(FETCH_WIDTH), "CheckPointQueue", new CheckPointInfo))
 
+    val reindex_enq_prefix_sums = WireInit(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U(log2Ceil(p(FETCH_WIDTH)).W))
+    ))
+
+    val reindexed_enqs = WireInit(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new CheckPointInfo))
+    ))
+
+    reindex_enq_prefix_sums(0) := 0.U
+    for(i <- 1 until p(FETCH_WIDTH)) {
+        reindex_enq_prefix_sums(i) := reindex_enq_prefix_sums(i-1) + io.enq(i-1).valid
+    }
+
+    for(i <- 0 until p(FETCH_WIDTH)) {
+        when(io.enq(i).valid) {
+            reindexed_enqs(reindex_enq_prefix_sums(i)) := io.enq(i)
+        }
+    }
     queue.io.flush := io.flush
-    queue.io.enq := io.enq
-    queue.io.enqValid := VecInit(io.enq.map(_.valid))
+    queue.io.enq := reindexed_enqs
+    queue.io.enqValid := VecInit(reindexed_enqs.map(_.valid))
     queue.io.deqValid := io.flush
 
     io.deq.freeRegIdBufferHeads := queue.io.deq.freeRegIdBufferHeads

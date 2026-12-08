@@ -70,5 +70,4 @@ class ROBFreeIdBuffer(implicit p: Parameters) extends Module {
             tails(i) := (perBankSize - 1).U
         }
     }
-
 }

@@ -39,7 +39,7 @@ class ALUIQFreeIdBuffer(implicit p: Parameters) extends Module {
     val buffer = RegInit(VecInit(
         Seq.tabulate(p(ALU_NUM))(
             b => VecInit(Seq.tabulate(perBankSize)(
-                i => (b * perBankSize + i).U(ptrWidth.W)
+                i => (b + i * p(ALU_NUM)).U(ptrWidth.W)
             ))
         )
     ))
@@ -120,7 +120,7 @@ class ALUIQFreeIdBuffer(implicit p: Parameters) extends Module {
     when(io.flush) {
         for (b <- 0 until p(ALU_NUM)) {
             for (i <- 0 until perBankSize) {
-                buffer(b)(i.U) := (b * perBankSize + i).U
+                buffer(b)(i.U) := (b + i * p(ALU_NUM)).U(ptrWidth.W)
             }
         }
         headPtr   := 0.U

@@ -26,9 +26,11 @@ class ICache(implicit p: Parameters) extends Module {
         val if2_mshr_id = Output(UInt(log2Ceil(p(ICacheMSHRNum)).W))
         val if2_mshr_id_valid = Output(Bool())
         // to pipeline if5 stage
-        val if5_mshr_id = Output(UInt(log2Ceil(p(ICacheMSHRNum)).W))
-        val if5_mshr_id_valid = Output(Bool())
-        val if5_icache_refill_resp = Output(new ICacheRefillResp)
+        val if5_mshr_id = Input(UInt(log2Ceil(p(ICacheMSHRNum)).W))
+        val if5_mshr_id_valid = Input(Bool())
+        val if5_inst_ready = Output(Bool())
+        val if5_cacheline = Output(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W))) 
+        val if5_meta_info = Output(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))
         // to memory, axi
         val axi4_master = new AXI4(pa_bits, p(DATA_WIDTH), 4)
         // resp
@@ -60,7 +62,8 @@ class ICache(implicit p: Parameters) extends Module {
     // sram <> refiller
     sram.io.if2_mshr_enqReady := refiller.io.if2_mshr_enqReady
     sram.io.icache_refill_resp := refiller.io.icache_refill_resp
-    refiller.io.if1_icache_refill_req := sram.io.if2_icache_refill_req
+    refiller.io.if2_icache_refill_req := sram.io.if2_icache_refill_req
+    refiller.io.flush := io.commit_flush
 
     // sram <> policy
     sram.io.icacheReplaceRefillResp := policy.io.refillResp
@@ -72,7 +75,10 @@ class ICache(implicit p: Parameters) extends Module {
     io.axi4_master <> refiller.io.axi4_master
     io.if2_mshr_id := refiller.io.if2_mshr_id
     io.if2_mshr_id_valid := refiller.io.if2_mshr_id_valid
-    io.if5_mshr_id := refiller.io.icache_refill_mshr_id
-    io.if5_mshr_id_valid := refiller.io.icache_refill_mshr_id_valid
-    io.if5_icache_refill_resp := refiller.io.icache_refill_resp
+
+    refiller.io.if5_mshr_id := io.if5_mshr_id
+    refiller.io.if5_mshr_id_valid := io.if5_mshr_id_valid
+    io.if5_inst_ready := refiller.io.if5_inst_ready
+    io.if5_cacheline := refiller.io.if5_cacheline
+    io.if5_meta_info := refiller.io.if5_meta_info
 }

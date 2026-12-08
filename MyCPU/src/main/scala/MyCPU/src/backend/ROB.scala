@@ -51,16 +51,14 @@ class ROB(implicit p: Parameters) extends Module {
         val ftq_release_reqs = DecoupledIO(Vec(p(FETCH_WIDTH), new FTQReleaseReq))
 
         // recycle free preg id to freeRegIdBuffer
-        val freeRegIdBufferUpdate = Output(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq))
+        val freeRegIdBufferUpdate = DecoupledIO(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq))
         val freeRobIdBufferUpdate = Output(Vec(p(FETCH_WIDTH), new ROBFreeIdWriteReq))
     })
 
     val robWbQueue = Module(new ROBWbQueue(4))
     val size = 1 << p(ROBID_WIDTH)
-    val bankBits = log2Ceil(p(FETCH_WIDTH))
     val perBankSize = size / p(FETCH_WIDTH)
     val ptrWidth = log2Ceil(perBankSize)
-    val bankNum = p(FETCH_WIDTH)
 
     val normal::rollback::Nil = Enum(2)
     val robState = RegInit(normal)
@@ -134,31 +132,40 @@ class ROB(implicit p: Parameters) extends Module {
     io.rem_stalls := robWbQueue.io.rem_stalls
 
     for(b <- 0 until p(FETCH_WIDTH)) {
-        val rdybankRow = robWbQueue.io.rdyUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
-        val flushPCBankRow = robWbQueue.io.flushPCUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
-        val hasPredErrBankRow = robWbQueue.io.hasPredErrUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
-        val resultBankRow = robWbQueue.io.resultUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
-        val exceptionBankRow = robWbQueue.io.exceptionUpdateInfo(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val rdyBankRow = robWbQueue.io.rdyUpdateInfos(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val flushPCBankRow = robWbQueue.io.flushPCUpdateInfos(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val hasPredErrBankRow = robWbQueue.io.hasPredErrUpdateInfos(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val resultBankRow = robWbQueue.io.resultUpdateInfos(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val exceptionBankRow = robWbQueue.io.exceptionUpdateInfos(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
 
-        val enqBankRow = io.dispatch1_uops(b).robLoc(p(ROBID_WIDTH) - 1, bankBits)
+        val enqBankRow = io.dispatch1_uops(b).rob_loc(p(ROBID_WIDTH) - 1, bankBits)
 
-        rdyBanks(b) := rdyBanks(b) | 
-            ((robWbQueue.io.rdyUpdateInfo(b).valid && robWbQueue.io.rdyUpdateInfo(b).rdy) << rdyBankRow) |
-            ~(io.dispatch1_uops(b).valid << enqBankRow)
+        when(io.dispatch1_uops(b).valid) {
+            rdyBanks(b) := (rdyBanks(b) | 
+                ((robWbQueue.io.rdyUpdateInfos(b).valid && robWbQueue.io.rdyUpdateInfos(b).rdy) << rdyBankRow)) &
+                ~(io.dispatch1_uops(b).valid << enqBankRow)
+            hasBranchPredErrBanks(b) := (hasBranchPredErrBanks(b) | (
+                    (robWbQueue.io.hasPredErrUpdateInfos(b).valid && 
+                        robWbQueue.io.hasPredErrUpdateInfos(b).hasPredErr) << hasPredErrBankRow
+                )) & ~(io.dispatch1_uops(b).valid << enqBankRow)
+        }
+        .otherwise {
+            rdyBanks(b) := rdyBanks(b) | 
+                ((robWbQueue.io.rdyUpdateInfos(b).valid && robWbQueue.io.rdyUpdateInfos(b).rdy) << rdyBankRow)
+            hasBranchPredErrBanks(b) := hasBranchPredErrBanks(b) | (
+                    (robWbQueue.io.hasPredErrUpdateInfos(b).valid && 
+                        robWbQueue.io.hasPredErrUpdateInfos(b).hasPredErr) << hasPredErrBankRow
+                )            
+        }
         
-        hasPredErrBanks(b) := hasPredErrBanks(b) | (
-                (robWbQueue.io.hasPredErrUpdateInfo(b).valid && 
-                    robWbQueue.io.rdyUpdateInfo(b).hasPredErr) << hasPredErrBankRow
-            ) | ~(io.dispatch1_uops(b).valid << enqBankRow)
-
-        flushPCBanks(b).io.wen := robWbQueue.io.flushPCUpdateInfo(b).valid
+        flushPCBanks(b).io.wen := robWbQueue.io.flushPCUpdateInfos(b).valid
         flushPCBanks(b).io.waddr := flushPCBankRow
-        flushPCBanks(b).io.wdata := robWbQueue.io.flushPCUpdateInfo(b).flushPC
+        flushPCBanks(b).io.wdata := robWbQueue.io.flushPCUpdateInfos(b).flush_pc
         flushPCBanks(b).io.mask := ~(0.U)(p(ADDR_WIDTH).W)
 
-        resultBanks(b).io.wen := robWbQueue.io.resultUpdateInfo(b).valid
+        resultBanks(b).io.wen := robWbQueue.io.resultUpdateInfos(b).valid
         resultBanks(b).io.waddr := resultBankRow
-        resultBanks(b).io.wdata := robWbQueue.io.resultUpdateInfo(b).flushPC
+        resultBanks(b).io.wdata := robWbQueue.io.resultUpdateInfos(b).result
         resultBanks(b).io.mask := ~(0.U)(p(ADDR_WIDTH).W)        
     }
 
@@ -190,18 +197,40 @@ class ROB(implicit p: Parameters) extends Module {
 
     commit0_redirect := commit0_hasBranchPredErrs.asUInt.orR && commit0_allow_commit
 
+    val ftq_release_rdy = RegInit(false.B)
+    val load_raw_harvard_rdy = RegInit(false.B)
+    val commit_redirect_rdy = RegInit(false.B)
+
+    when(robState === rollback) {
+        ftq_release_rdy := ftq_release_rdy | io.ftq_release_reqs.ready
+        load_raw_harvard_rdy := load_raw_harvard_rdy | io.commit2_load_raw_harvards.ready
+        commit_redirect_rdy := commit_redirect_rdy | io.commit_redirect.ready
+    }
+    .otherwise {
+        ftq_release_rdy := false.B
+        load_raw_harvard_rdy := false.B
+        commit_redirect_rdy := false.B       
+    }
+
     // change robState
     when(
-        (robState === rollback) || // to do: add branch reset not ready cond
+        (
+            robState === rollback &&
+            !(
+                ftq_release_rdy && 
+                load_raw_harvard_rdy &&
+                commit_redirect_rdy
+            )
+        ) || // to do: add branch reset not ready cond
         (commit0_redirect && robState === normal) // robstate is normal and can commit, but need redirect
     ) {
         nextRobState := rollback
     }.elsewhen(
         (
             robState === rollback && 
-            io.ftq_release_reqs.ready && 
-            io.commit2_load_raw_harvards.ready &&
-            io.commit_redirect.ready
+            ftq_release_rdy && 
+            load_raw_harvard_rdy &&
+            commit_redirect_rdy
         ) || // to do: add branch reset ready cond
         (robState === normal && !commit0_redirect) // robState is normal and no redirect here
     ) {
@@ -248,7 +277,7 @@ class ROB(implicit p: Parameters) extends Module {
     ))
     val commit1_hasBranchPredErrs = RegNext(commit0_hasBranchPredErrs)
     val commit1_redirect = RegNext(commit0_redirect)
-    val commit1_allow_commit = RegNext(commit0_redirect)
+    val commit1_allow_commit = RegNext(commit0_allow_commit)
 
     // get exception flags and exception Idx
     val commit1_branchPredErrIdx = PriorityEncoder(commit1_hasBranchPredErrs)
@@ -287,6 +316,7 @@ class ROB(implicit p: Parameters) extends Module {
             commit2_flushPCs(commit2_minRedirectIdx)
     }
     io.commit_redirect.bits.pc := commit2_uops(commit2_minRedirectIdx).pc
+    io.commit_redirect.bits.redirectIdx := commit2_minRedirectIdx
 
     val load_raw_harvard_valids = VecInit((0 until p(LDU_NUM)).map(i =>
         commit2_load_raw_harvards(i).valid
@@ -304,19 +334,29 @@ class ROB(implicit p: Parameters) extends Module {
     for(i <- 0 until p(FETCH_WIDTH)) {
         io.rat_commit_update(i).areg := commit2_uops(i).rd
         io.rat_commit_update(i).preg := commit2_uops(i).pd
-        io.rat_commit_update(i).valid := commit2_uops(i).HasRd
+        io.rat_commit_update(i).valid := commit2_uops(i).HasRd && commit2_allow_commit
 
-        io.freeRegIdBufferUpdate(i).preg := commit2_uops(i).old_pd
-        io.freeRegIdBufferUpdate(i).valid := commit2_uops(i).HasRd
+        io.freeRegIdBufferUpdate.bits(i).preg := commit2_uops(i).old_pd
+        io.freeRegIdBufferUpdate.bits(i).valid := 
+            commit2_uops(i).HasRd && commit2_allow_commit &&
+            (!commit2_redirect || (
+                commit2_redirect && commit2_minRedirectIdx >= i.U && 
+                io.commit_redirect.bits.flush_pc =/= commit2_uops(i).pc // valid itself
+            ))
 
         io.freeRobIdBufferUpdate(i).robId := commit2_uops(i).rob_id
-        io.freeRobIdBufferUpdate(i).valid := commit2_uops(i).valid
+        io.freeRobIdBufferUpdate(i).valid := 
+            commit2_uops(i).valid && commit2_allow_commit && !commit2_redirect
     }
+
+    io.freeRegIdBufferUpdate.valid := Cat((0 until p(FETCH_WIDTH)).map(
+        i => io.freeRegIdBufferUpdate.bits(i).valid
+    )).orR
 
     // commit allowed or rollback not over
     when(commit2_redirect) {
         headPtr := 0.U
-    }.elsewhen(commit0_allow_commit || (robState === rollback && headPtr =/= tailPtr)) {
+    }.elsewhen(commit0_allow_commit) {
         headPtr := headPtr + 1.U
     }
 
@@ -345,18 +385,30 @@ class ROB(implicit p: Parameters) extends Module {
         }
     }
 
-    io.ftq_release_reqs.valid := commit2_allow_commit
+    io.ftq_release_reqs.valid := commit2_allow_commit && 
+        Cat((0 until p(FETCH_WIDTH)).map(i => commit2_uops(i).branchPredInfo.isBranch)).orR
+    
     for(i <- 0 until p(FETCH_WIDTH)) {
-        io.ftq_release_reqs.bits(i).valid := commit2_uops(i).valid // means at rob top, no matter branch or not
+        io.ftq_release_reqs.bits(i).valid := commit2_uops(i).valid && commit2_uops(i).branchPredInfo.isBranch
         io.ftq_release_reqs.bits(i).FTQId := commit2_uops(i).FTQId
+    }
+
+    val commit2_valids = WireInit(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(false.B)
+    ))
+
+    for(i <- 0 until p(FETCH_WIDTH)) {
+        commit2_valids(i) := 
+            commit2_uops(i).valid && (i.U <= commit2_minRedirectIdx && commit2_redirect || !commit2_redirect)
     }
 
     // do commit here, may interect with emulator
     if(p(SIM_FLAG)) {
         val commit_api = Module(new CommitAPI)
+        commit_api.io.allow_commit := commit2_allow_commit
         commit_api.io.valids := Mux(
             commit2_allow_commit, 
-            VecInit(commit2_uops.map(_.valid)),
+            commit2_valids,
             VecInit((0 until p(FETCH_WIDTH)).map(_ => false.B))
         )
         commit_api.io.pcs := Mux(
@@ -369,10 +421,15 @@ class ROB(implicit p: Parameters) extends Module {
             VecInit(commit2_uops.map(_.rd)),
             VecInit((0 until p(FETCH_WIDTH)).map(_ => 0.U(p(AREG_WIDTH).W)))
         )
-        commit_api.io.pds := Mux(
+        commit_api.io.hasrds := Mux(
             commit2_allow_commit, 
-            VecInit(commit2_uops.map(_.pd)),
-            VecInit((0 until p(FETCH_WIDTH)).map(_ => 0.U(p(PREG_WIDTH).W)))
+            VecInit(commit2_uops.map(_.HasRd)),
+            VecInit((0 until p(FETCH_WIDTH)).map(_ => false.B))
+        )
+        commit_api.io.results := Mux(
+            commit2_allow_commit,
+            commit2_results,
+            VecInit((0 until p(FETCH_WIDTH)).map(_ => 0.U(p(DATA_WIDTH).W)))
         )
     }
 }

@@ -6,12 +6,6 @@ import org.chipsalliance.cde.config._
 
 import MyCPU.config._
 
-class ICacheLineEntry(implicit p: Parameters) extends Bundle {
-    val valid = Bool()
-    val tag = UInt(p(ICacheTagBits).W)
-    val data = Vec(p(L1CacheLineLength), UInt(p(DATA_WIDTH).W)) 
-}
-
 class ICacheReadReq(implicit p: Parameters) extends Bundle with HasValid {
     val valid = Bool()
     val index = UInt(p(ICacheIndexBits).W)
@@ -25,7 +19,8 @@ class ICacheLine(implicit p: Parameters) extends Bundle {
 class ICacheRefillResp(implicit p: Parameters) extends Bundle with HasValid {
     val valid = Bool()
     val pa = new PhysicalAddress
-    val data = Vec(p(L1CacheLineLength), UInt(p(DATA_WIDTH).W))
+    val data = Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W))
+    val metaInfo = Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo)
 }
 
 class ICacheBranchMetaInfo(implicit p: Parameters) extends Bundle {

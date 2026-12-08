@@ -15,7 +15,7 @@ class UnitROBWbQueue[T <: Data, T1 <: Data](size: Int, gen: T, gen1: T1)(implici
     val totalWritePorts = p(ALU_NUM) + p(LDU_NUM) + p(SYS_ALU_NUM) + p(MULT_NUM) +
         p(DIV_NUM) * 2
     val bankNum = p(FETCH_WIDTH)
-    val bankBits = logCeil(bankNum)
+    val bankBits = log2Ceil(bankNum)
 
     assert(gen.typeName == (new ALUResult).typeName ||
         gen.typeName == (new LDUResult).typeName ||
@@ -36,7 +36,7 @@ class UnitROBWbQueue[T <: Data, T1 <: Data](size: Int, gen: T, gen1: T1)(implici
     def valid(x: T): Bool = {
       if(gen.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).valid
       else if(gen.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).valid
-      else if(gen.typeName == (nidx1ew SysResult).typeName) return x.asTypeOf(new SysResult).valid
+      else if(gen.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).valid
       return false.B
     }
 
@@ -88,29 +88,43 @@ class UnitROBWbQueue[T <: Data, T1 <: Data](size: Int, gen: T, gen1: T1)(implici
         waitQueue.io.wdata := 0.U
         waitQueue.io.mask := ~(0.U)(gen.getWidth.W)
 
-        val deq = WireInit(0.U.asTypeOf(gen1))
+        val deq = WireDefault(0.U.asTypeOf(gen1))
         val item = waitQueue.io.rdata.asTypeOf(gen)
 
-        if(deq.typeName == (new ROBTargetUpdateInfo).typeName) {
-          deq.asTypeOf(new ROBTargetUpdateInfo).valid := valid(item)
-          deq.asTypeOf(new ROBTargetUpdateInfo).robLoc := robLoc(item)
-          deq.asTypeOf(new ROBTargetUpdateInfo).flush_pc := flush_pc(item)
-        } else if(deq.typeName == (new ROBRdyUpdateInfo).typeName) {
-          deq.asTypeOf(new ROBRdyUpdateInfo).valid := valid(item)
-          deq.asTypeOf(new ROBRdyUpdateInfo).robLoc := robLoc(item)
-          deq.asTypeOf(new ROBRdyUpdateInfo).rdy := valid(item)
-        } else if(deq.typeName == (new ROBExceptionUpdateInfo).typeName) {
-          deq.asTypeOf(new ROBExceptionUpdateInfo).valid := valid(item)
-          deq.asTypeOf(new ROBExceptionUpdateInfo).robLoc := robLoc(item)
-          // to do
-        } else if(deq.typeName == (new ROBResultUpdateInfo).typeName) {
-          deq.asTypeOf(new ROBResultUpdateInfo).valid := valid(item) && HasRd(item)
-          deq.asTypeOf(new ROBResultUpdateInfo).robLoc := robLoc(item)
-          deq.asTypeOf(new ROBResultUpdateInfo).result := result(item)
-        } else if(deq.typeName == (new ROBHasPredErrUpdateInfo).typeName) {
-          deq.asTypeOf(new ROBHasPredErrUpdateInfo).valid := valid(item)
-          deq.asTypeOf(new ROBHasPredErrUpdateInfo).robLoc := robLoc(item)
-          deq.asTypeOf(new ROBHasPredErrUpdateInfo).hasPredErr := HasPredErr(item)
+        if(gen1.typeName == (new ROBTargetUpdateInfo).typeName) {
+          val deqInfo = Wire(new ROBTargetUpdateInfo)
+          deqInfo.valid    := valid(item)
+          deqInfo.robLoc   := robLoc(item)
+          deqInfo.flush_pc := flush_pc(item)
+          deq := deqInfo.asTypeOf(gen1)
+
+        } else if(gen1.typeName == (new ROBRdyUpdateInfo).typeName) {
+          val deqInfo = Wire(new ROBRdyUpdateInfo)
+          deqInfo.valid  := valid(item)
+          deqInfo.robLoc := robLoc(item)
+          deqInfo.rdy    := valid(item)
+          deq := deqInfo.asTypeOf(gen1)
+
+        } else if(gen1.typeName == (new ROBExceptionUpdateInfo).typeName) {
+          val deqInfo = Wire(new ROBExceptionUpdateInfo)
+          deqInfo.valid  := valid(item)
+          deqInfo.robLoc := robLoc(item)
+          // to do: 如有异常字段在此填入
+          deq := deqInfo.asTypeOf(gen1)
+
+        } else if(gen1.typeName == (new ROBResultUpdateInfo).typeName) {
+          val deqInfo = Wire(new ROBResultUpdateInfo)
+          deqInfo.valid  := valid(item) && HasRd(item)
+          deqInfo.robLoc := robLoc(item)
+          deqInfo.result := result(item)
+          deq := deqInfo.asTypeOf(gen1)
+
+        } else if(gen1.typeName == (new ROBHasPredErrUpdateInfo).typeName) {
+          val deqInfo = Wire(new ROBHasPredErrUpdateInfo)
+          deqInfo.valid      := valid(item)
+          deqInfo.robLoc     := robLoc(item)
+          deqInfo.hasPredErr := HasPredErr(item)
+          deq := deqInfo.asTypeOf(gen1)
         }
 
         val deqItem = WireInit(0.U.asTypeOf(gen1))
@@ -134,6 +148,7 @@ class UnitROBWbQueue[T <: Data, T1 <: Data](size: Int, gen: T, gen1: T1)(implici
 // use skid buffer to implement ROB write back queue
 // size is per unit queue size
 class ROBWbQueue(size: Int)(implicit p: Parameters) extends Module {
+  val bankBits = log2Ceil(p(FETCH_WIDTH))
   val io = IO(new Bundle {
     val flush = Input(Bool())
     val aluResult = Input(Vec(p(ALU_NUM), new ALUResult))
@@ -380,30 +395,32 @@ class ROBWbQueue(size: Int)(implicit p: Parameters) extends Module {
     Seq.fill(exceptionQueueNum)(false.B)
   ))
 
-  val rdyDeqs = rdyWaitQueues.map(_.io.deq)
-  val flushPCDeqs = flushPCWaitQueues.map(_.io.deq)
-  val hasPredErrDeqs = hasPredErrWaitQueues.map(_.io.deq)
-  val resultDeqs = resultWaitQueues.map(_.io.deq)
-  val exceptionDeqs = exceptionWaitQueues.map(_.io.deq)
+  val rdyDeqs = VecInit(rdyWaitQueues.map(_.io.deq))
+  val flushPCDeqs = VecInit(flushPCWaitQueues.map(_.io.deq))
+  val hasPredErrDeqs = VecInit(hasPredErrWaitQueues.map(_.io.deq))
+  val resultDeqs = VecInit(resultWaitQueues.map(_.io.deq))
+  val exceptionDeqs = VecInit(exceptionWaitQueues.map(_.io.deq))
 
   for(b <- 0 until p(FETCH_WIDTH)) {
     val rrCnt = RegInit(0.U(log2Ceil(rdyQueueNum).W))
     val deqBankIds = rdyDeqs.map(_.robLoc(bankBits - 1, 0))
     val deqValids = rdyDeqs.map(_.valid)
 
-    val bankHitMask = VecInit((0 until rdyQueueNum).map(
+    val bankHitMask = WireInit(0.U(rdyQueueNum.W))
+
+    bankHitMask := Cat((0 until rdyQueueNum).map(
       i => deqBankIds(i) === b.U && deqValids(i)
-    ))
+    ).reverse)
 
-    val rrBankHitMask = (bankHitMask.asUInt >> rrCnt) | ((bankHitMask.asUInt & ((1.U << rrCnt) - 1.U)) << (rdyQueueNum.U - rrCnt))
-    val hasBankHit = bankHitMask.asUInt.orR
-    val rrBankHitIndex = (PriorityEncoder(rrBankHitMask) +& rrCnt)(log2Ceil(rdyQueueNum) - 1, 0)
+    val hasBankHit = bankHitMask.orR
+    val hasHighBankHit = (bankHitMask >> (rrCnt + 1.U)).orR // not include bit rrCnt
+    val rrBankHitIndex = (PriorityEncoder((bankHitMask >> rrCnt)) +& rrCnt)(log2Ceil(rdyQueueNum) - 1, 0)
 
-    io.rdyUpdateInfos(b) := Mux(hasBankHit, deqs(rrBankHitIndex), 0.U.asTypeOf(new ROBRdyUpdateInfo))
+    io.rdyUpdateInfos(b) := Mux(hasBankHit, rdyDeqs(rrBankHitIndex), 0.U.asTypeOf(new ROBRdyUpdateInfo))
 
     canRdyDeqs(rrBankHitIndex) := hasBankHit
 
-    rrCnt := Mux(hasBankHit, rrCnt + 1.U, 0.U)    
+    rrCnt := Mux(hasHighBankHit, rrCnt + 1.U, 0.U)     
   }
 
   for(b <- 0 until p(FETCH_WIDTH)) {
@@ -411,19 +428,21 @@ class ROBWbQueue(size: Int)(implicit p: Parameters) extends Module {
     val deqBankIds = flushPCDeqs.map(_.robLoc(bankBits - 1, 0))
     val deqValids = flushPCDeqs.map(_.valid)
 
-    val bankHitMask = VecInit((0 until flushPCQueueNum).map(
+    val bankHitMask = WireInit(0.U(flushPCQueueNum.W))
+
+    bankHitMask := Cat((0 until flushPCQueueNum).map(
       i => deqBankIds(i) === b.U && deqValids(i)
-    ))
+    ).reverse)
 
-    val rrBankHitMask = (bankHitMask.asUInt >> rrCnt) | ((bankHitMask.asUInt & ((1.U << rrCnt) - 1.U)) << (flushPCQueueNum.U - rrCnt))
-    val hasBankHit = bankHitMask.asUInt.orR
-    val rrBankHitIndex = (PriorityEncoder(rrBankHitMask) +& rrCnt)(log2Ceil(flushPCQueueNum) - 1, 0)
+    val hasBankHit = bankHitMask.orR
+    val hasHighBankHit = (bankHitMask >> (rrCnt + 1.U)).orR // not include bit rrCnt
+    val rrBankHitIndex = (PriorityEncoder((bankHitMask >> rrCnt)) +& rrCnt)(log2Ceil(flushPCQueueNum) - 1, 0)
 
-    io.flushPCUpdateInfos(b) := Mux(hasBankHit, deqs(rrBankHitIndex), 0.U.asTypeOf(new ROBTargetUpdateInfo))
+    io.flushPCUpdateInfos(b) := Mux(hasBankHit, flushPCDeqs(rrBankHitIndex), 0.U.asTypeOf(new ROBTargetUpdateInfo))
 
     canFlushPCDeqs(rrBankHitIndex) := hasBankHit
 
-    rrCnt := Mux(hasBankHit, rrCnt + 1.U, 0.U)    
+    rrCnt := Mux(hasHighBankHit, rrCnt + 1.U, 0.U)     
   }  
 
   for(b <- 0 until p(FETCH_WIDTH)) {
@@ -431,19 +450,21 @@ class ROBWbQueue(size: Int)(implicit p: Parameters) extends Module {
     val deqBankIds = hasPredErrDeqs.map(_.robLoc(bankBits - 1, 0))
     val deqValids = hasPredErrDeqs.map(_.valid)
 
-    val bankHitMask = VecInit((0 until hasPredErrQueueNum).map(
+    val bankHitMask = WireInit(0.U(hasPredErrQueueNum.W))
+
+    bankHitMask := Cat((0 until hasPredErrQueueNum).map(
       i => deqBankIds(i) === b.U && deqValids(i)
-    ))
+    ).reverse)
 
-    val rrBankHitMask = (bankHitMask.asUInt >> rrCnt) | ((bankHitMask.asUInt & ((1.U << rrCnt) - 1.U)) << (hasPredErrQueueNum.U - rrCnt))
-    val hasBankHit = bankHitMask.asUInt.orR
-    val rrBankHitIndex = (PriorityEncoder(rrBankHitMask) +& rrCnt)(log2Ceil(hasPredErrQueueNum) - 1, 0)
+    val hasBankHit = bankHitMask.orR
+    val hasHighBankHit = (bankHitMask >> (rrCnt + 1.U)).orR // not include bit rrCnt
+    val rrBankHitIndex = (PriorityEncoder(bankHitMask >> rrCnt) +& rrCnt)(log2Ceil(hasPredErrQueueNum) - 1, 0)
 
-    io.hasPredErrUpdateInfos(b) := Mux(hasBankHit, deqs(rrBankHitIndex), 0.U.asTypeOf(new ROBHasPredErrUpdateInfo))
+    io.hasPredErrUpdateInfos(b) := Mux(hasBankHit, hasPredErrDeqs(rrBankHitIndex), 0.U.asTypeOf(new ROBHasPredErrUpdateInfo))
 
     canHasPredErrDeqs(rrBankHitIndex) := hasBankHit
 
-    rrCnt := Mux(hasBankHit, rrCnt + 1.U, 0.U)    
+    rrCnt := Mux(hasHighBankHit, rrCnt + 1.U, 0.U)    
   }  
 
   for(b <- 0 until p(FETCH_WIDTH)) {
@@ -451,19 +472,21 @@ class ROBWbQueue(size: Int)(implicit p: Parameters) extends Module {
     val deqBankIds = resultDeqs.map(_.robLoc(bankBits - 1, 0))
     val deqValids = resultDeqs.map(_.valid)
 
-    val bankHitMask = VecInit((0 until resultQueueNum).map(
+    val bankHitMask = WireInit(0.U(resultQueueNum.W))
+
+    bankHitMask := Cat((0 until resultQueueNum).map(
       i => deqBankIds(i) === b.U && deqValids(i)
-    ))
+    ).reverse)
 
-    val rrBankHitMask = (bankHitMask.asUInt >> rrCnt) | ((bankHitMask.asUInt & ((1.U << rrCnt) - 1.U)) << (resultQueueNum.U - rrCnt))
-    val hasBankHit = bankHitMask.asUInt.orR
-    val rrBankHitIndex = (PriorityEncoder(rrBankHitMask) +& rrCnt)(log2Ceil(resultQueueNum) - 1, 0)
+    val hasBankHit = bankHitMask.orR
+    val hasHighBankHit = (bankHitMask >> (rrCnt + 1.U)).orR // not include bit rrCnt
+    val rrBankHitIndex = (PriorityEncoder(bankHitMask >> rrCnt) +& rrCnt)(log2Ceil(resultQueueNum) - 1, 0)
 
-    io.resultUpdateInfos(b) := Mux(hasBankHit, deqs(rrBankHitIndex), 0.U.asTypeOf(new ROBResultUpdateInfo))
+    io.resultUpdateInfos(b) := Mux(hasBankHit, resultDeqs(rrBankHitIndex), 0.U.asTypeOf(new ROBResultUpdateInfo))
 
     canResultDeqs(rrBankHitIndex) := hasBankHit
 
-    rrCnt := Mux(hasBankHit, rrCnt + 1.U, 0.U)    
+    rrCnt := Mux(hasHighBankHit, rrCnt + 1.U, 0.U)    
   }  
 
   for(b <- 0 until p(FETCH_WIDTH)) {
@@ -471,19 +494,21 @@ class ROBWbQueue(size: Int)(implicit p: Parameters) extends Module {
     val deqBankIds = exceptionDeqs.map(_.robLoc(bankBits - 1, 0))
     val deqValids = exceptionDeqs.map(_.valid)
 
-    val bankHitMask = VecInit((0 until exceptionQueueNum).map(
+    val bankHitMask = WireInit(0.U(exceptionQueueNum.W))
+
+    bankHitMask := Cat((0 until exceptionQueueNum).map(
       i => deqBankIds(i) === b.U && deqValids(i)
-    ))
+    ).reverse)
 
-    val rrBankHitMask = (bankHitMask.asUInt >> rrCnt) | ((bankHitMask.asUInt & ((1.U << rrCnt) - 1.U)) << (exceptionQueueNum.U - rrCnt))
-    val hasBankHit = bankHitMask.asUInt.orR
-    val rrBankHitIndex = (PriorityEncoder(rrBankHitMask) +& rrCnt)(log2Ceil(exceptionQueueNum) - 1, 0)
+    val hasBankHit = bankHitMask.orR
+    val hasHighBankHit = (bankHitMask >> (rrCnt + 1.U)).orR // not include bit rrCnt
+    val rrBankHitIndex = (PriorityEncoder(bankHitMask >> rrCnt) +& rrCnt)(log2Ceil(exceptionQueueNum) - 1, 0)
 
-    io.exceptionUpdateInfos(b) := Mux(hasBankHit, deqs(rrBankHitIndex), 0.U.asTypeOf(new ROBExceptionUpdateInfo))
+    io.exceptionUpdateInfos(b) := Mux(hasBankHit, exceptionDeqs(rrBankHitIndex), 0.U.asTypeOf(new ROBExceptionUpdateInfo))
 
     canExceptionDeqs(rrBankHitIndex) := hasBankHit
 
-    rrCnt := Mux(hasBankHit, rrCnt + 1.U, 0.U)    
+    rrCnt := Mux(hasHighBankHit, rrCnt + 1.U, 0.U)    
   }  
 
   for(i <- 0 until rdyQueueNum) {

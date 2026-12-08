@@ -91,7 +91,7 @@ class StoreQueue(implicit p: Parameters) extends Module {
       banks(b)(row).ps1 := io.store_uops(w).ps1
       banks(b)(row).ps2 := io.store_uops(w).ps2
       banks(b)(row).rd := io.store_uops(w).rd
-      banks(b)(row).rob_id := io.store_uops(w).rob_id
+      banks(b)(row).robLoc := io.store_uops(w).rob_loc
       banks(b)(row).rs1 := io.store_uops(w).rs1
       banks(b)(row).rs2 := io.store_uops(w).rs2
 

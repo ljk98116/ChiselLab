@@ -37,6 +37,8 @@ class L1Core(implicit p: Parameters) extends Module {
   val middle_end_broadcaster = Module(new RedirectBroadcaster)
   val front_end_broadcaster = Module(new RedirectBroadcaster)
 
+  val middleend_freeregid_broadcaster = Module(new BroadCaster(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq)))
+
   // to do: axi crossbar
   val crossbar = Module(new AXI4Crossbar(1, 2))
 
@@ -58,9 +60,11 @@ class L1Core(implicit p: Parameters) extends Module {
   icache.io.if1_flush := frontEnd.io.if1_flush
   icache.io.if2_flush := frontEnd.io.if2_flush
 
-  frontEnd.io.if5_mshr_id := icache.io.if5_mshr_id
-  frontEnd.io.if5_mshr_id_valid := icache.io.if5_mshr_id_valid
-  frontEnd.io.if5_icache_refill_resp := icache.io.if5_icache_refill_resp
+  icache.io.if5_mshr_id := frontEnd.io.if5_mshr_id
+  icache.io.if5_mshr_id_valid := frontEnd.io.if5_mshr_id_valid
+  frontEnd.io.if5_inst_ready := icache.io.if5_inst_ready
+  frontEnd.io.if5_cacheline := icache.io.if5_cacheline
+  frontEnd.io.if5_meta_info := icache.io.if5_meta_info
 
   // frontend <> itlb
   itlb.io.req := frontEnd.io.if0_itlb_req
@@ -112,15 +116,25 @@ class L1Core(implicit p: Parameters) extends Module {
   backEnd.io.dispatch1_uops := middleEnd.io.inorder_uops
   
   middleEnd.io.busyTables := backEnd.io.busyTableCheckPoints
-  middleEnd.io.commit_regid_write_back := backEnd.io.freeRegIdBufferUpdate
+
+  middleEnd.io.commit_regid_write_back.bits := middleend_freeregid_broadcaster.io.req_output
+  middleEnd.io.commit_regid_write_back.valid := middleend_freeregid_broadcaster.io.valid_output
+  middleend_freeregid_broadcaster.io.last_stage_ready := middleEnd.io.commit_regid_write_back.ready
+
+  middleend_freeregid_broadcaster.io.last_stage_req := backEnd.io.freeRegIdBufferUpdate.bits
+  middleend_freeregid_broadcaster.io.last_stage_valid := backEnd.io.freeRegIdBufferUpdate.valid
+  backEnd.io.freeRegIdBufferUpdate.ready := middleend_freeregid_broadcaster.io.ready_output
+
   middleEnd.io.commit_robId_write_back := backEnd.io.freeRobIdBufferUpdate
   middleEnd.io.inorder_locs := backEnd.io.inorder_locs
   middleEnd.io.aluResult := backEnd.io.aluResult
+  middleEnd.io.sysResult := backEnd.io.sysResult
 
   middleEnd.io.stall_from_backpipe := backEnd.io.issue0_stall
   middleEnd.io.loadRAWHarvard <> backEnd.io.load_raw_harvards
   middleEnd.io.commit_refill_write_back <> backEnd.io.commit_refill_write_back
   middleEnd.io.ftq_release_reqs <> backEnd.io.ftq_release_reqs
+  backEnd.io.ftq_ex_stalls := middleEnd.io.ftq_ex_stalls
 
   // backend <> dcache
   dcache.io.mem0_bank_reqs := backEnd.io.mem0_bank_reqs

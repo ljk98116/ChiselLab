@@ -28,10 +28,4 @@ class RATCommit(implicit p: Parameters) extends Module {
 
   io.commit_refill_write_back.bits := RATCommitTable
   io.commit_refill_write_back.valid := io.flush
-
-  // sync to emu
-  if(p(SIM_FLAG)) {
-    val sync_api = Module(new RATCommitSyncAPI)
-    sync_api.io.ratCommitTable := RATCommitTable
-  }
 }

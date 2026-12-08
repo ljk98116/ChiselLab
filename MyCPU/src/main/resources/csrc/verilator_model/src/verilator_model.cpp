@@ -11,6 +11,46 @@
 #include "VL1Core.h"
 #include <iostream>
 
+enum class CSRID : int32_t {
+  stvec = 0x105,
+  satp = 0x180,
+
+  mstatus = 0x300,
+  medeleg = 0x302,
+  mideleg = 0x303,
+  mie = 0x304,
+  mtvec = 0x305,
+
+  mepc = 0x341,
+  mcause = 0x342,
+
+  pmpcfg0 = 0x3A0,
+  pmpaddr0 = 0x3B0,
+
+  mnstatus = 0x744,
+
+  mhartid = 0xF14,
+};
+
+std::vector<CSRID> supported_csr_ids = {
+  CSRID::stvec,
+  CSRID::satp,
+
+  CSRID::mstatus,
+  CSRID::medeleg,
+  CSRID::mideleg,
+  CSRID::mie,
+  CSRID::mtvec,
+
+  CSRID::mepc,
+  CSRID::mcause,
+
+  CSRID::pmpcfg0,
+  CSRID::pmpaddr0,
+  CSRID::mnstatus,
+  CSRID::mhartid
+};
+
 class MyCPUTester {
   public:
     explicit MyCPUTester(int argc, const char **argv, const char *fst_file)
@@ -115,6 +155,12 @@ extern "C" {
     memset(dut_commit_pcs, 0, sizeof(unsigned long long) * (MAX_HART_ID + 1) * MAX_FETCH_WIDTH);
     memset(dut_commit_nums, 0, sizeof(size_t) * (MAX_HART_ID + 1));
     memset(dut_gprs, 0, sizeof(unsigned long long) * (MAX_HART_ID + 1) * 32);
+    // set csr values to 0
+    for(int i=0;i<=MAX_HART_ID;++i) {
+      for(auto& csr_id: supported_csr_ids) {
+        csrs[i][(int)csr_id] = 0;
+      }
+    }
     return true;
   }
 
@@ -170,14 +216,6 @@ extern "C" {
     return true;
   }
 
-  VISABLE bool get_dut_rat(int hart_id, std::unordered_map<size_t, unsigned long long>& dut_rat) {
-    if(hart_id >= MAX_HART_ID) {
-      return false;
-    }
-    dut_rat = rats[hart_id];
-    return true;
-  }
-
   VISABLE bool dut_clock_step() {
     if(tester == nullptr) {
       return false;
@@ -192,13 +230,11 @@ extern "C" {
     return true;
   }
 
-  VISABLE bool get_dut_gprs(int hart_id, unsigned long long gprs[], int gpr_num) { 
-    // get PRF sram
-    
-    // memcpy
-    
+  VISABLE bool get_dut_gprs(int hart_id, unsigned long long gprs[], int gpr_num) {
+    assert(hart_id <= MAX_HART_ID);
+    assert(gpr_num <= 32);
+    memcpy(gprs, dut_gprs[hart_id], sizeof(unsigned long long) * gpr_num);
     return true;
   }
-
 
 }

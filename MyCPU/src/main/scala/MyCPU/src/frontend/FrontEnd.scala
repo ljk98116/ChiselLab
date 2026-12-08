@@ -9,7 +9,6 @@ import MyCPU.frontend.BPU._
 import MyCPU.frontend.BPU.predictors._
 import org.chipsalliance.cde.config._
 import MyCPU.utils._
-import firrtl.ir.DefClass
 
 class FrontEnd(implicit p: Parameters) extends Module {
     // if0 stage: generate fetch pc, access L0 & L1 BTB
@@ -41,15 +40,17 @@ class FrontEnd(implicit p: Parameters) extends Module {
         val if1_flush = Output(Bool())
         val if2_flush = Output(Bool())
         // from icache
-        val if2_insts = Input(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
+        val if2_insts = Input(Vec(p(FETCH_WIDTH), UInt(p(INST_WIDTH).W)))
         val if2_icache_hit = Input(Bool())
         val if2_predecode = Input(Vec(p(FETCH_WIDTH), new ICacheBranchMetaInfo))
         val if2_mshr_id = Input(UInt(log2Ceil(p(ICacheMSHRNum)).W))
         val if2_mshr_id_valid = Input(Bool())
         // to pipeline if5 stage
-        val if5_mshr_id = Input(UInt(log2Ceil(p(ICacheMSHRNum)).W))
-        val if5_mshr_id_valid = Input(Bool())
-        val if5_icache_refill_resp = Input(new ICacheRefillResp)
+        val if5_mshr_id = Output(UInt(log2Ceil(p(ICacheMSHRNum)).W))
+        val if5_mshr_id_valid = Output(Bool())
+        val if5_inst_ready = Input(Bool())
+        val if5_cacheline = Input(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W)))
+        val if5_meta_info = Input(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))         
         // to middle end
         val if5_pc_vec = Output(Vec(p(FETCH_WIDTH), UInt(p(ADDR_WIDTH).W)))
         val if5_inst = Output(Vec(p(FETCH_WIDTH), UInt(p(DATA_WIDTH).W)))
@@ -67,7 +68,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val l1_btb = Module(new L1BTB)
     val predictor = Module(new GSharePredictor)
     val ras = Module(new RAS)
-    val inst_buffer = Module(new InstBuffer(p(FETCH_WIDTH)))
+    val inst_buffer = Module(new InstBuffer)
 
     val offsetBits = p(FETCH_OFFSET)
     val fetchBits = log2Ceil(p(FETCH_WIDTH))
@@ -87,15 +88,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
     io.if2_flush := if2_flush
     
     io.commit_redirect.ready := io.commit_redirect.valid && io.commit_redirect.bits.flush
-    // commit_redirect because of branch mispred ?
-    // if0 stall 4 period
-    val misPredPenaltyCounter = RegInit(0.U(3.W))
-    misPredPenaltyCounter := Mux(
-        io.commit_redirect.bits.flush, 
-        4.U, 
-        Mux(misPredPenaltyCounter === 0.U, misPredPenaltyCounter, misPredPenaltyCounter - 1.U)
-    )
-
+    
     // wb1 stage
     l1_btb.io.update.bits := io.wb1_l1_btb_update.bits
     l1_btb.io.update.valid := io.wb1_l1_btb_update.valid
@@ -125,8 +118,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
 
     val if0_stall = 
         io.icache_stall_req | 
-        !inst_buffer.io.canEnq | io.stall_from_backpipe |
-        misPredPenaltyCounter =/= 0.U
+        !inst_buffer.io.canEnq | io.stall_from_backpipe
     
     val if1_stall = io.icache_stall_req | !inst_buffer.io.canEnq | io.stall_from_backpipe
     val if2_stall = io.icache_stall_req | !inst_buffer.io.canEnq | io.stall_from_backpipe
@@ -169,9 +161,9 @@ class FrontEnd(implicit p: Parameters) extends Module {
     // 11 00  x,x,x,3
     // 
     for(i <- 0 until p(FETCH_WIDTH)) {
-        if0_ReqVec(i) := Mux(!if0_stall, pcLocs(i), 0.U)
+        if0_ReqVec(i) := pcLocs(i)
+        if0_ReqValid(i) := pc(offsetBits + fetchBits - 1, offsetBits) <= i.U
 
-        if0_ReqValid(i) := (pc(offsetBits + fetchBits - 1, offsetBits) <= i.U) && !if0_stall
         l0_btb.io.req(i).pc := if0_ReqVec(i)
         l0_btb.io.req(i).valid := if0_ReqValid(i)
 
@@ -268,10 +260,16 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val if2_l1_btb_resp = l1_btb.io.resp
 
     val if2_pa = PipeReg(if1_pa, if2_stall, if2_flush)
+    val if2_offsets = WireInit(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U(p(L1CacheOffsetBits).W))
+    ))
+
+    if2_offsets := VecInit((0 until p(FETCH_WIDTH)).map(
+        i => if2_ReqVec(i)(p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1, p(FETCH_OFFSET))
+    ))
 
     // if1 do pht read, if3 judge redirect
     val if2_pred_resp = PipeReg(if1_pred_resp, if2_stall, if2_flush)
-
     val if2_insts = io.if2_insts
     val if2_icache_hit = io.if2_icache_hit
 
@@ -286,16 +284,12 @@ class FrontEnd(implicit p: Parameters) extends Module {
         Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new ICacheBranchMetaInfo))
     ))
 
-    if2_predecode := Mux(io.if2_icache_hit, io.if2_predecode, 
-        VecInit(
-            Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new ICacheBranchMetaInfo))
-        )
-    )
+    if2_predecode := io.if2_predecode
 
     val if2_pd_call   = VecInit(if2_predecode.zip(if2_ReqValid).map { case (p, v) => p.isCall   && v })
     val if2_pd_return = VecInit(if2_predecode.zip(if2_ReqValid).map { case (p, v) => p.isReturn && v })
     val if2_pd_condJump = VecInit(if2_predecode.zip(if2_ReqValid).map { 
-        case (p, v) => !p.isUnconditionalBranch && v 
+        case (p, v) => p.isConditionalBranch && v 
     })
     
     val if2_hasCall   = if2_pd_call.asUInt.orR
@@ -323,6 +317,8 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val if3_ReqVec = PipeReg(if2_ReqVec, if3_stall, if3_flush)
     val if3_ReqValid = PipeReg(if2_ReqValid_o, if3_stall, if3_flush)
 
+    val if3_predecode = PipeReg(io.if2_predecode, if3_stall, if3_flush)
+
     val if3_l0_btb_update = WireInit(0.U.asTypeOf(new L0BTBUpdateInfo))
     val if3_l1_btb_resp = PipeReg(if2_l1_btb_resp, if3_stall, if3_flush)
 
@@ -346,6 +342,8 @@ class FrontEnd(implicit p: Parameters) extends Module {
 
     val predResult = if3_pred_resp(if3_l1_btb_resp.hitIndex).counter(counterBits - 1)
     val firstValidIndex = WireInit(0.U(log2Ceil(p(FETCH_WIDTH)).W))
+
+    val if3_offsets = PipeReg(if2_offsets, if3_stall, if3_flush)
 
     dontTouch(firstValidIndex)
     firstValidIndex := PriorityEncoder(if3_ReqValid)
@@ -433,9 +431,10 @@ class FrontEnd(implicit p: Parameters) extends Module {
     )
 
     // (1) if0 isReturn && (if3_IsReturn && if0 target != rasTop || !if3_hasReturn)
-    // l1 btb target valid && l1 defferent with l0
+    // if0_l0_btb_target != 0 <=> if0_l0_btb_target valid
+
     if3_redirect.redirect := if0_l0_btb_target =/= if3_l1_btb_target && 
-        if3_l1_btb_target =/= 0.U
+        if0_l0_btb_target =/= 0.U
 
     // target
     // l0 jump but l1 not jump, recover to l0 hit pc + 4
@@ -515,8 +514,10 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val if4_ReqVec = PipeReg(if3_ReqVec, if4_stall, flush)
     val if4_ReqValid = PipeReg(if3_ReqValid_o, if4_stall, flush)
     val if4_pred_resp = PipeReg(if3_pred_resp, if4_stall, flush)
+
     val if4_insts = PipeReg(if3_insts, if4_stall, flush)
     val if4_icache_hit = PipeReg(if3_icache_hit, if4_stall, flush)
+
     val if4_rasTopPtr = PipeReg(ras.io.rasTopPtr, if4_stall, flush)
 
     val if4_mshr_id = PipeReg(if3_mshr_id, if4_stall, flush)
@@ -531,6 +532,9 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val if4_predTarget = PipeReg(if3_predTarget, if4_stall, flush)
     val if4_pd_condJump = PipeReg(if3_pd_CondJump, if4_stall, flush)
 
+    val if4_predecode = PipeReg(if3_predecode, if4_stall, flush)
+    val if4_offsets = PipeReg(if3_offsets, if4_stall, if4_flush)
+
     for(i <- 0 until p(FETCH_WIDTH)) {
         if4_branch_results(i).valid := if4_ReqValid(i)
         if4_branch_results(i).counter := if4_pred_resp(i).counter
@@ -542,6 +546,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
         if4_branch_results(i).rasTopPtr := Mux(if4_if3_redirect.redirect, if4_if3_redirect.rasTopPtr, if4_noRedirectRasTopPtr)
         if4_branch_results(i).target := if4_predTarget(i)
         if4_branch_results(i).isCond := if4_pd_condJump(i)
+        if4_branch_results(i).isBranch := if4_predecode(i).asUInt.orR
     }
 
     // if4 stage get final branch result and write into instBuffer
@@ -557,25 +562,17 @@ class FrontEnd(implicit p: Parameters) extends Module {
     inst_buffer.io.if4_mshr_id_valid_i := if4_mshr_id_valid
     inst_buffer.io.if4_icache_hit_i := if4_icache_hit
 
-    inst_buffer.io.refill_valid_i := io.if5_icache_refill_resp.valid
-    inst_buffer.io.refill_pa_i := io.if5_icache_refill_resp.pa
-    inst_buffer.io.refill_insts_i := io.if5_icache_refill_resp.data
-    inst_buffer.io.refill_mshr_id_i := io.if5_mshr_id
-    inst_buffer.io.refill_mshr_id_valid_i := io.if5_mshr_id_valid
+    io.if5_mshr_id_valid := inst_buffer.io.if5_mshr_id_valid
+    io.if5_mshr_id := inst_buffer.io.if5_mshr_id
+    inst_buffer.io.if5_inst_ready := io.if5_inst_ready
+    inst_buffer.io.if5_cacheline := io.if5_cacheline
+    inst_buffer.io.if5_meta_info := io.if5_meta_info
 
     // if4 stage deq, if5 get deq item
     io.if5_inst := inst_buffer.io.if5_inst_o
     io.if5_pc_vec := inst_buffer.io.if5_pc_o
     io.if5_instValid := inst_buffer.io.if5_instValid_o
     io.if5_br_pred_info_vec := inst_buffer.io.if5_branch_result_o
-
-    val if3_l1_btb_hit = PipeReg(l1_btb.io.if2_l1_btb_hit, if3_stall, if3_flush)
-    val if4_l1_btb_hit = PipeReg(if3_l1_btb_hit, if4_stall, flush)
-    val if5_l1_btb_hit = PipeReg(if4_l1_btb_hit, io.stall_from_backpipe, flush)
-
-    val if3_predecode = PipeReg(io.if2_predecode, if3_stall, if3_flush)
-    val if4_predecode = PipeReg(if3_predecode, if4_stall, flush)
-    val if5_predecode = PipeReg(if4_predecode, io.stall_from_backpipe, flush)
 
     io.pushCount := ras.io.pushCount
     io.popCount := ras.io.popCount

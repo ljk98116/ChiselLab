@@ -15,16 +15,6 @@ module internal_sram_impl #(
   output logic [data_width - 1: 0] io_rdata
 );
 
-  reg [idx_width - 1: 0] raddr;
-  always @(posedge io_clock) begin
-    if(io_reset || io_wen) begin
-      raddr <= 0;
-    end
-    else begin
-      raddr <= io_raddr;
-    end
-  end
-
 // `ifdef SIMFLAG
 //   initial begin
 //     sram_register(0, name, data_width, 0, depth);
@@ -53,7 +43,12 @@ module internal_sram_impl #(
       sram[io_waddr] <= (sram[io_waddr] & ~io_mask) | (io_wdata & io_mask);
     end
   end
-  assign io_rdata = sram[raddr];
+  always_ff @(posedge io_clock) begin
+    if (io_en)
+      io_rdata <= sram[io_raddr];
+    else
+      io_rdata <= '0;
+  end
 // `endif
 
 endmodule

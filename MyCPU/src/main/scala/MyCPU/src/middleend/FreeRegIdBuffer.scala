@@ -24,7 +24,7 @@ class FreeRegIdBuffer(implicit p: Parameters) extends Module {
         val readResp = Output(Vec(p(FETCH_WIDTH), new FreeRegIdBufferReadResp))
         val deqReady = Output(Bool())
         // from commit stage
-        val writeReq = Input(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq))
+        val writeReq = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq)))
         // from prf
         val busyTables = Input(Vec(p(FETCH_WIDTH), UInt(totalSize.W)))
         // from checkPointQueue
@@ -57,8 +57,8 @@ class FreeRegIdBuffer(implicit p: Parameters) extends Module {
         readDatas(i) := Mux(io.readReq(i).valid, banks(i)(heads(i)), 0.U)
 
         // bank write
-        when(io.writeReq(i).valid) {
-            banks(i)(tails(i)) := io.writeReq(i).preg
+        when(io.writeReq.bits(i).valid) {
+            banks(i)(tails(i)) := io.writeReq.bits(i).preg
         }
 
         io.readResp(i).valid := canDeq(i) && io.readReq(i).valid
@@ -83,12 +83,14 @@ class FreeRegIdBuffer(implicit p: Parameters) extends Module {
         io.currentHeads(i).busyTable := io.busyTables(i)
 
         heads(i) := Mux(
-            io.checkpointInfo.valid, 
+            io.checkpointInfo.valid && !io.writeReq.bits(i).valid, // is it a normal commit
             io.checkpointInfo.freeRegIdBufferHeads(i), 
             heads(i) + (canDeq(i) & io.readReq(i).valid)
         )
 
-        tails(i) := tails(i) + io.writeReq(i).valid
+        tails(i) := tails(i) + io.writeReq.bits(i).valid
     }
+    
+    io.writeReq.ready := true.B
 }
 

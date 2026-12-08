@@ -33,8 +33,8 @@ INC_PATH = $(HOME)/$(PROJ)/src/main/resources/csrc/verilator_model/include \
 INCFLAGS = $(addprefix -I , $(INC_PATH)) -Ibuild
 SIM_INCFLAGS = $(addprefix -I , $(INC_PATH)) -Ibuild_sim
 
-CXXFLAG = $(INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -MMD -MP -pg -DARCH=$(ARCH) -fPIC -shared
-SIM_CXXFLAG = $(SIM_INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -MMD -MP -pg -DARCH=$(ARCH) -fPIC -shared -DSIMFLAG=1
+CXXFLAG = $(INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -DARCH=$(ARCH) -fPIC -shared
+SIM_CXXFLAG = $(SIM_INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -DARCH=$(ARCH) -fPIC -shared -DSIMFLAG=1
 
 CXXFLAG := $(addprefix -CFLAGS , $(CXXFLAG))
 SIM_CXXFLAG := $(addprefix -CFLAGS , $(SIM_CXXFLAG))
@@ -101,10 +101,10 @@ sim_cpp: $(RTL_SRC) $(CXXSRC)
 	--Mdir $(SIM_OBJ_DIR)
 
 $(TARGET): cpp
-	cd $(OBJ_DIR) && make -f V$(TOP).mk && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
+	cd $(OBJ_DIR) && make -f V$(TOP).mk OPT_FAST="-O1" OPT_SLOW="-O1" OPT_GLOBAL="-O1" && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
 
 $(SIM_TARGET): sim_cpp
-	cd $(SIM_OBJ_DIR) && make -f V$(TOP).mk && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
+	cd $(SIM_OBJ_DIR) && make -f V$(TOP).mk OPT_FAST="-O1" OPT_SLOW="-O1" OPT_GLOBAL="-O1" && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
 
 .PHONY: clean
 clean:
@@ -136,7 +136,7 @@ run_coremark_diff: $(EMU_TARGET) spike
 	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(HOME)/apps/riscv-coremark/coremark.bare.riscv -t
 
 run_isa_diff:
-	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(ISA_TEST_DIR)/$(ISA_APP)
+	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(ISA_TEST_DIR)/$(ISA_APP) -t
 
 run_benchmark_diff:
-	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(BENCHMARK_TEST_DIR)/$(BENCHMARK_APP)
+	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(BENCHMARK_TEST_DIR)/$(BENCHMARK_APP) -t

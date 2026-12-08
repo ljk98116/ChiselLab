@@ -16,7 +16,6 @@ class PRFTable(size: Int, id: Int)(implicit p: Parameters) extends Module {
         val read_reqs = Input(Vec(2, new PRFReadReq))
         val read_resps = Output(Vec(2, UInt(p(DATA_WIDTH).W)))
         val write_req = Input(new PRFWriteReq)
-        val pregfiles = Output(Vec(size, UInt(p(DATA_WIDTH).W)))
     })
 
     if(!p(SIM_FLAG)) {
@@ -45,8 +44,6 @@ class PRFTable(size: Int, id: Int)(implicit p: Parameters) extends Module {
                 pregfiles(i).io.wdata := io.write_req.result
             }
         }
-
-        io.pregfiles := VecInit((0 until size).map(i => 0.U(p(DATA_WIDTH).W)))
     }
     else {
         val pregfiles = Seq.tabulate(2)(
@@ -66,7 +63,6 @@ class PRFTable(size: Int, id: Int)(implicit p: Parameters) extends Module {
                 pregfiles(i)(io.write_req.pd(p(PREG_WIDTH) - 1, bankBits)) := io.write_req.result
             }            
         }
-        io.pregfiles := pregfiles(0)
     }
 }
 
@@ -94,9 +90,11 @@ class PRF(implicit p: Parameters) extends Module {
         val remResult = Input(Vec(p(DIV_NUM), new ALUResult))
 
         val freeRegIdBufferResp = Input(Vec(p(FETCH_WIDTH), new FreeRegIdBufferReadResp))
+
         // may account for busytable checkpoint
         val busyTableCheckPoints = Output(Vec(p(FETCH_WIDTH), UInt(preg_num.W)))
         val busyTableCheckPoint = Input(new CheckPointInfo) 
+        
         // busy table io
         val busyTable = Output(UInt((preg_num).W))
         // prf wb queue full
@@ -111,16 +109,6 @@ class PRF(implicit p: Parameters) extends Module {
     val pregs = Seq.tabulate(bank_num)(
         b => Module(new PRFTable(perBankSize, b))
     )
-
-    val prf_sync = Module(new PRFSyncAPI)
-    prf_sync.io.prfTable := VecInit((0 until preg_num).map(i => {
-        val bankId = i % bank_num
-        val pregId = i / bank_num
-        val entry = WireInit(0.U.asTypeOf(new PRFEntry))
-        entry.valid := true.B
-        entry.value := pregs(bankId).io.pregfiles(pregId)
-        entry
-    }))
     
     val prfWbQueue = Module(new PRFWbQueue)
 
@@ -158,18 +146,27 @@ class PRF(implicit p: Parameters) extends Module {
         WireInit(0.U(preg_num.W))
     )
 
-    for(i <- 0 until p(FETCH_WIDTH)) {
-        busyTableAfterRenameVec(i) := busyTable | (io.freeRegIdBufferResp(i).valid << io.freeRegIdBufferResp(i).preg)
+    busyTableAfterRenameVec(0) := busyTable | (io.freeRegIdBufferResp(0).valid << io.freeRegIdBufferResp(0).preg)
+    io.busyTableCheckPoints(0) := busyTableAfterRenameVec(0)
+    for(i <- 1 until p(FETCH_WIDTH)) {
+        busyTableAfterRenameVec(i) := busyTableAfterRenameVec(i-1) | (io.freeRegIdBufferResp(i).valid << io.freeRegIdBufferResp(i).preg)
         io.busyTableCheckPoints(i) := busyTableAfterRenameVec(i)
     }
 
-    for(i <- 0 until bank_num) {
-        busyTableAfterWb(i) := busyTable ^ (prfWbQueue.io.deqs(i).HasRd << prfWbQueue.io.deqs(i).pd) 
+    // use the last fetched inst
+    busyTableAfterWb(0) := busyTableAfterRenameVec(p(FETCH_WIDTH) - 1) & ~(1.U  << prfWbQueue.io.deqs(0).pd)
+    for(i <- 1 until bank_num) {
+        when(prfWbQueue.io.deqs(i).HasRd) {
+            busyTableAfterWb(i) := busyTableAfterWb(i-1) & ~(1.U  << prfWbQueue.io.deqs(i).pd)
+        }
+        .otherwise {
+            busyTableAfterWb(i) := busyTableAfterWb(i-1)
+        }
     }
 
     busyTable := Mux(
         io.flush, io.busyTableCheckPoint.busyTable, 
-        busyTableAfterRenameVec.reduce(_|_) | busyTableAfterWb.reduce(_|_)
+        busyTableAfterWb(bank_num - 1)
     )
 
     io.busyTable := busyTable

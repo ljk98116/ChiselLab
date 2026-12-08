@@ -18,7 +18,6 @@ namespace emulator {
     bool (*get_dut_gprs)(int hart_id, unsigned long long gprs[], int gpr_num);
     unsigned long long (*get_dut_csr)(int hart_id, int csr_id);
     bool (*read_dut_mem)(unsigned long long va, uint64_t num, uint8_t *value);
-    bool (*get_dut_rat)(int hart_id, std::unordered_map<size_t, unsigned long long> &dut_rat);
     bool (*dut_clock_step)();
     bool (*get_dut_commit_infos)(int hart_id, size_t& commit_num, unsigned long long commit_pcs[]);
     
@@ -28,7 +27,6 @@ namespace emulator {
     DECLARE_CPUWRAPPER_FUNCT_TYPE(get_dut_gprs);
     DECLARE_CPUWRAPPER_FUNCT_TYPE(get_dut_csr);
     DECLARE_CPUWRAPPER_FUNCT_TYPE(read_dut_mem);
-    DECLARE_CPUWRAPPER_FUNCT_TYPE(get_dut_rat);
     DECLARE_CPUWRAPPER_FUNCT_TYPE(dut_clock_step);
     DECLARE_CPUWRAPPER_FUNCT_TYPE(get_dut_commit_infos);
 
@@ -55,7 +53,6 @@ namespace emulator {
   bool get_dut_gprs(int hart_id, unsigned long long gprs[], int gpr_num);
   unsigned long long get_dut_csr(int hart_id, int csr_id);
   bool read_dut_mem(unsigned long long va, uint64_t num, uint8_t *value);
-  bool get_dut_rat(int hart_id, std::unordered_map<size_t, unsigned long long> &dut_rat);
   bool dut_clock_step();
 }
 

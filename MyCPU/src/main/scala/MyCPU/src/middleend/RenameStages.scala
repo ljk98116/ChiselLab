@@ -43,8 +43,8 @@ class RenameStages(implicit p: Parameters) extends Module {
         val rename2_stall = Output(Bool())
     })
 
-    val rename1_decodeRes = PipeReg(io.decodeRes, io.stall_from_backpipe, io.flush)
-    val rename1_br_pred_info_vec = PipeReg(io.br_pred_info_vec, io.stall_from_backpipe, io.flush)
+    val rename1_decodeRes = PipeReg(io.decodeRes, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename1_br_pred_info_vec = PipeReg(io.br_pred_info_vec, io.stall_from_backpipe || io.rename2_stall, io.flush)
 
     // i th rs1 is same as j(j < i) th rd ?
     val rename1_rs1_raw_masks = WireInit(VecInit(
@@ -119,18 +119,18 @@ class RenameStages(implicit p: Parameters) extends Module {
     }
 
     /// rename2 judge raw hazard with rename1 result, and generate rename2 result
-    val rename2_decodeRes = PipeReg(rename1_decodeRes, io.stall_from_backpipe, io.flush)
-    val rename2_br_pred_info_vec = PipeReg(rename1_br_pred_info_vec, io.stall_from_backpipe, io.flush)
+    val rename2_decodeRes = PipeReg(rename1_decodeRes, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename2_br_pred_info_vec = PipeReg(rename1_br_pred_info_vec, io.stall_from_backpipe || io.rename2_stall, io.flush)
 
-    val rename2_rs1_raw_idx = PipeReg(rename1_rs1_raw_idx, io.stall_from_backpipe, io.flush)
-    val rename2_rs2_raw_idx = PipeReg(rename1_rs2_raw_idx, io.stall_from_backpipe, io.flush)
-    val rename2_waw_before_idx = PipeReg(rename1_waw_before_idx, io.stall_from_backpipe, io.flush)
+    val rename2_rs1_raw_idx = PipeReg(rename1_rs1_raw_idx, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename2_rs2_raw_idx = PipeReg(rename1_rs2_raw_idx, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename2_waw_before_idx = PipeReg(rename1_waw_before_idx, io.stall_from_backpipe || io.rename2_stall, io.flush)
 
-    val rename2_rs1_has_raw = PipeReg(rename1_rs1_has_raw, io.stall_from_backpipe, io.flush)
-    val rename2_rs2_has_raw = PipeReg(rename1_rs2_has_raw, io.stall_from_backpipe, io.flush)
-    val rename2_has_waw_before = PipeReg(rename1_has_waw_before, io.stall_from_backpipe, io.flush)
-    val rename2_has_waw_after = PipeReg(rename1_has_waw_after, io.stall_from_backpipe, io.flush)
-    val rename2_rob_ids = PipeReg(io.robFreeIdAllocResp, io.stall_from_backpipe, io.flush)
+    val rename2_rs1_has_raw = PipeReg(rename1_rs1_has_raw, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename2_rs2_has_raw = PipeReg(rename1_rs2_has_raw, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename2_has_waw_before = PipeReg(rename1_has_waw_before, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename2_has_waw_after = PipeReg(rename1_has_waw_after, io.stall_from_backpipe || io.rename2_stall, io.flush)
+    val rename2_rob_ids = PipeReg(io.robFreeIdAllocResp, io.stall_from_backpipe || io.rename2_stall, io.flush)
 
     for(i <- 0 until p(FETCH_WIDTH)) {
         io.rs1_rat_read_req(i).valid := rename2_decodeRes(i).valid && rename2_decodeRes(i).HasRs1 && !rename2_rs1_has_raw(i)
@@ -154,7 +154,8 @@ class RenameStages(implicit p: Parameters) extends Module {
             rename2_decodeRes(i).opcode === OpcodeVal.BEQ ||
             rename2_decodeRes(i).opcode === OpcodeVal.LB ||
             rename2_decodeRes(i).opcode === OpcodeVal.SB ||
-            rename2_decodeRes(i).opcode === OpcodeVal.JALR
+            rename2_decodeRes(i).opcode === OpcodeVal.JALR ||
+            rename2_decodeRes(i).opcode === OpcodeVal.JAL
     }
 
 

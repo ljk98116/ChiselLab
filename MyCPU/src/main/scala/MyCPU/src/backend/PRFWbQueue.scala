@@ -49,18 +49,18 @@ class UnitPRFWbQueue[T <: Data](size: Int, gen: T, name: String)(implicit p: Par
         if(x.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).pd
         else if(x.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).pd
         else if(x.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).pd
-        return 0.U
+        return 0.U(p(PREG_WIDTH).W)
     }
 
     def rd(x: T): UInt = {
-        return 0.U
+        return 0.U(p(AREG_WIDTH).W)
     }
 
     def result(x: T): UInt = {
         if(x.typeName == (new ALUResult).typeName) return x.asTypeOf(new ALUResult).result
         else if(x.typeName == (new LDUResult).typeName) return x.asTypeOf(new LDUResult).result
         else if(x.typeName == (new SysResult).typeName) return x.asTypeOf(new SysResult).result
-        return 0.U
+        return 0.U(p(DATA_WIDTH).W)
     }
 
     if(
@@ -73,6 +73,7 @@ class UnitPRFWbQueue[T <: Data](size: Int, gen: T, name: String)(implicit p: Par
         waitQueue.io.en := !(reset.asBool)
         waitQueue.io.wen := false.B
         waitQueue.io.raddr := headPtr
+
         waitQueue.io.waddr := 0.U
         waitQueue.io.wdata := 0.U
         waitQueue.io.mask := ~(0.U)(gen.getWidth.W)
@@ -196,19 +197,21 @@ class PRFWbQueue(implicit p: Parameters) extends Module {
         val deqBankIds = deqs.map(_.pd(bankBits - 1, 0))
         val deqValids = deqs.map(_.valid)
 
-        val bankHitMask = VecInit((0 until totalWritePorts).map(
-            i => deqBankIds(i) === b.U && deqValids(i)
-        ))
+        val bankHitMask = WireInit(0.U(totalWritePorts.W))
 
-        val rrBankHitMask = (bankHitMask.asUInt >> rrCnt) | ((bankHitMask.asUInt & ((1.U << rrCnt) - 1.U)) << (totalWritePorts.U - rrCnt))
-        val hasBankHit = bankHitMask.asUInt.orR
-        val rrBankHitIndex = (PriorityEncoder(rrBankHitMask) +& rrCnt)(log2Ceil(totalWritePorts) - 1, 0)
+        bankHitMask := Cat((0 until totalWritePorts).map(
+            i => deqBankIds(i) === b.U && deqValids(i)
+        ).reverse)
+
+        val hasBankHit = bankHitMask.orR
+        val hasHighBankHit = (bankHitMask >> (rrCnt + 1.U)).orR // not include bit rrCnt
+        val rrBankHitIndex = (PriorityEncoder(bankHitMask >> rrCnt) +& rrCnt)(log2Ceil(totalWritePorts) - 1, 0)
 
         io.deqs(b) := Mux(hasBankHit, deqs(rrBankHitIndex), 0.U.asTypeOf(new PRFWriteReq))
 
         canDeqs(rrBankHitIndex) := hasBankHit
 
-        rrCnt := Mux(hasBankHit, rrCnt + 1.U, 0.U)
+        rrCnt := Mux(hasHighBankHit, rrCnt + 1.U, 0.U)
     }
 
     for(q <- 0 until p(ALU_NUM)) {

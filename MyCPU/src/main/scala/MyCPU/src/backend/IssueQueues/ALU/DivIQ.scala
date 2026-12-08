@@ -125,6 +125,7 @@ class DivIQ(implicit p: Parameters) extends Module {
   freeIdBuffer.io.flush := io.flush
   freeIdBuffer.io.stalls := io.stalls
 
+  val canEnq = freeIdBuffer.io.deqReady
   // Skid buffers for each bank
   class BufferItem extends Bundle with HasValid {
     val uOp = new uOp
@@ -201,6 +202,9 @@ class DivIQ(implicit p: Parameters) extends Module {
   // Issue stage
   // -------------------------
   for (b <- 0 until p(DIV_NUM)) {
+    val canIssueVec = Wire(Vec(perBankSize, Bool()))
+    val issueIdx = PriorityEncoder(canIssueVec)
+    val issueEnable = canIssueVec.asUInt.orR && !io.stalls(b)
     for (i <- 0 until perBankSize) {
       when(i.U === enqLocs(b)(ptrWidth-1, bankBits) && enqUops(b).valid) {
         // Wakeup logic
@@ -226,14 +230,19 @@ class DivIQ(implicit p: Parameters) extends Module {
         iq_entry.ps1 := enqUops(b).ps1
         iq_entry.ps2 := enqUops(b).ps2
         iq_entry.rd := enqUops(b).rd
-        iq_entry.rdy1 := !io.busytableVec(enqUops(b).ps1) || wakeUp1
-        iq_entry.rdy2 := !io.busytableVec(enqUops(b).ps2) || wakeUp2
+        iq_entry.rdy1 := !io.busytableVec(enqUops(b).ps1) || wakeUp1 || (enqUops(b).rs1 === 0.U)
+        iq_entry.rdy2 := !io.busytableVec(enqUops(b).ps2) || wakeUp2 || (enqUops(b).rs2 === 0.U)
         iq_entry.rs1 := enqUops(b).rs1
         iq_entry.rs2 := enqUops(b).rs2
         iq_entry.valid := enqUops(b).valid
+        iq_entry.robLoc := enqUops(b).rob_loc
         
         entryRam(b)(i) := iq_entry
-      }.otherwise {
+      }
+      .elsewhen(i.U === issueIdx && canIssueVec(i) && !io.stalls(b) || io.flush) {
+        entryRam(b)(i).valid := false.B
+      }
+      .otherwise {
         // Wakeup logic
         val wakeUp1 = VecInit((0 until wakeUpPortNum).map(j =>
           io.wakeup_signals(j).HasRd && entryRam(b)(i).HasRs1 && io.wakeup_signals(j).pd === entryRam(b)(i).ps1
@@ -249,35 +258,70 @@ class DivIQ(implicit p: Parameters) extends Module {
     // -------------------------
     // Select logic using ageMats bit vector
     // -------------------------
-    val canIssueVec = Wire(Vec(perBankSize, Bool()))
     for (i <- 0 until perBankSize) {
-      val ready = !(entryRam(b)(i).HasRs1 && !entryRam(b)(i).rdy1 ||
-                    entryRam(b)(i).HasRs2 && !entryRam(b)(i).rdy2)
+      val ready = !((entryRam(b)(i).HasRs1 && !entryRam(b)(i).rdy1) ||
+                    (entryRam(b)(i).HasRs2 && !entryRam(b)(i).rdy2))
       val olderReady = (ageMats(b)(i) & VecInit(entryRam(b).map(_.valid)).asUInt).orR
       canIssueVec(i) := ready && !olderReady
     }
 
-    val issueIdx = PriorityEncoder(canIssueVec)
-    val issueEnable = canIssueVec.asUInt.orR && !io.stalls(b)
     io.aluiq_o(b) := Mux(issueEnable, entryRam(b)(issueIdx), 0.U.asTypeOf(new ALUIQEntry))
 
     // -------------------------
     // Write back issued ID to freeIdBuffer
     // -------------------------
     freeIdBuffer.io.writeReq(b).valid := issueEnable
-    freeIdBuffer.io.writeReq(b).id := issueIdx
+    freeIdBuffer.io.writeReq(b).id := Cat(issueIdx, b.U(bankBits.W))
+    val enqUpdateVec = WireInit(VecInit(
+      Seq.fill(perBankSize)(false.B)
+    ))
 
-    // -------------------------
+    val deqUpdateVec = WireInit(VecInit(
+      Seq.fill(perBankSize)(false.B)
+    ))
+
+    val hasEnq = WireInit(false.B)
+    val hasDeq = WireInit(false.B)
+
     // Update age matrix
-    // -------------------------
     for (i <- 0 until perBankSize) {
-      val update = (i.U === enqLocs(b)(ptrWidth-1, bankBits) && enqUops(b).valid) || (canIssueVec(i) && !io.stalls(b))
-      when(update) {
-        ageMats(b)(i) := 0.U
-        for (j <- 0 until perBankSize) {
-          if (i != j) {
-            ageMats(b)(j) := ageMats(b)(j) | (entryRam(b)(j).valid << i.U)
-          }
+      val enqUpdate = (i.U === enqLocs(b)(ptrWidth - 1, bankBits) && enqUops(b).valid && canEnq)
+      val deqUpdate = (canIssueVec(i) && !io.stalls(b))
+
+      enqUpdateVec(i) := enqUpdate
+      deqUpdateVec(i) := deqUpdate
+    }
+
+    hasEnq := enqUpdateVec.asUInt.orR
+    hasDeq := deqUpdateVec.asUInt.orR
+
+    val enqIdx = OHToUInt(enqUpdateVec)
+    val deqIdx = OHToUInt(deqUpdateVec)
+
+    when(io.flush) {
+      for(j <- 0 until perBankSize) {
+        ageMats(b)(j) := 0.U
+      }
+    }
+    .otherwise {
+      // has enq, set ageMats(b)(enqIdx) := all valid entries mask, set ageMats(b)(other)(enqIdx) = false.B
+      // has deq, set ageMats(b)(deqIdx) := 0, all entries are younger than deqIdx, set ageMats(b)(other)(deqIdx) = false.B
+      for(j <- 0 until perBankSize) {
+        // hasEnq && j == enqIdx, hasEnq && j != enqIdx
+        // hasDeq && j == deqIdx, hasDeq && j != deqIdx
+        val mask = Cat(
+          hasEnq && j.U === enqIdx, 
+          hasEnq && j.U =/= enqIdx,
+          hasDeq && j.U === deqIdx,
+          hasDeq && j.U =/= deqIdx
+        )
+        when(mask.orR) {
+          ageMats(b)(j) := Mux1H(Seq(
+            mask(0) -> (VecInit((0 until perBankSize).map(x => entryRam(b)(x).valid)).asUInt),
+            mask(1) -> (ageMats(b)(j) & ~(UIntToOH(enqIdx).asUInt)),
+            mask(2) -> 0.U(perBankSize.W),
+            mask(3) -> (ageMats(b)(j) & ~(UIntToOH(deqIdx).asUInt))
+          ))
         }
       }
     }

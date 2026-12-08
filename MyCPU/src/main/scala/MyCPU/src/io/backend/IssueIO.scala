@@ -31,7 +31,7 @@ class ALUIQEntry(implicit p: Parameters) extends Bundle with HasValid {
     val rdy1 = Bool()
     val rdy2 = Bool()
     val robLoc = UInt(p(ROBID_WIDTH).W)
-    val FTQId = UInt(ptrWidth.W)
+    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
 }
 
 class SYSIQEntry(implicit p: Parameters) extends ALUIQEntry
@@ -53,13 +53,11 @@ class LDUIQEntry(implicit p: Parameters) extends Bundle with HasValid {
     val ps2 = UInt(p(PREG_WIDTH).W)
     val pd = UInt(p(PREG_WIDTH).W)
     val old_pd = UInt(p(PREG_WIDTH).W)
-    val rob_id = UInt(p(ROBID_WIDTH).W)
     val LDSpecExec = Vec(p(SLOT_NUM),Bool())
     val branchPredInfo = new BranchPredInfo
     val rdy1 = Bool()
     val rdy2 = Bool()
     val robLoc = UInt(p(ROBID_WIDTH).W)    
-    val canSpecExec = Vec(p(SLOT_NUM), Bool())
     val blockStIds = Vec(p(SLOT_NUM), UInt(p(ROBID_WIDTH).W))
 }
 
@@ -106,7 +104,6 @@ class STUIQEntry(implicit p: Parameters) extends Bundle with HasValid {
     val ps2 = UInt(p(PREG_WIDTH).W)
     val pd = UInt(p(PREG_WIDTH).W)
     val old_pd = UInt(p(PREG_WIDTH).W)
-    val rob_id = UInt(p(ROBID_WIDTH).W)
     val LDSpecExec = Vec(p(SLOT_NUM),Bool())
     val branchPredInfo = new BranchPredInfo
     val rdy1 = Bool()

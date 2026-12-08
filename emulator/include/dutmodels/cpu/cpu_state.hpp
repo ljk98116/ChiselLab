@@ -31,7 +31,6 @@ namespace emulator {
   extern std::vector<ElfSymInfo> dut_dynsymtab;
 
   extern std::unordered_map<size_t, unsigned long long> csrs[MAX_HART_ID + 1];
-  extern std::unordered_map<size_t, unsigned long long> rats[MAX_HART_ID + 1];
 
   extern std::deque<InstInfo> itrace, mtrace, ftrace;
 

@@ -7,15 +7,9 @@ import MyCPU.io._
 import MyCPU.utils._
 import org.chipsalliance.cde.config._
 
-// if4 enq
-// case 1: check mshr valid, if valid, enq
-// case 2: check mshr not valid and queue not empty, enq
-// case 3: check mshr not valid and queue empty, only do pipereg
-
-// update every inst buffer entry when icache do refill
-// fill the insts with right data
-// area opt may be a problem
-class InstBuffer(size: Int)(implicit p: Parameters) extends Module {
+// judge head item's mshr rdy and judge use mshr cacheline or origin insts
+class InstBuffer(implicit p: Parameters) extends Module {
+    val size = p(L1CacheLineLength) / p(FETCH_WIDTH)
     val io = IO(new Bundle {
         val flush = Input(Bool())
         val stall = Input(Bool())
@@ -30,13 +24,13 @@ class InstBuffer(size: Int)(implicit p: Parameters) extends Module {
         val if4_icache_hit_i = Input(Bool())
         // to if4
         val canEnq = Output(Bool())
-        // from icache related
-        val refill_pa_i = Input(new PhysicalAddress)
-        val refill_valid_i = Input(Bool())
-        val refill_insts_i = Input(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W)))
-        val refill_mshr_id_i = Input(UInt(log2Ceil(p(ICacheMSHRNum)).W))
-        val refill_mshr_id_valid_i = Input(Bool())
-
+        // icache io
+        val if5_mshr_id_valid = Output(Bool())
+        val if5_mshr_id   = Output(UInt(log2Ceil(p(ICacheMSHRNum)).W))   
+        val if5_inst_ready = Input(Bool()) 
+        val if5_cacheline = Input(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W)))
+        val if5_meta_info = Input(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))
+        // to middle end 
         val if5_inst_o = Output(Vec(p(FETCH_WIDTH), UInt(p(INST_WIDTH).W)))
         val if5_instValid_o = Output(Vec(p(FETCH_WIDTH), Bool()))
         val if5_branch_result_o = Output(Vec(p(FETCH_WIDTH), new BranchPredInfo))
@@ -50,10 +44,9 @@ class InstBuffer(size: Int)(implicit p: Parameters) extends Module {
 
     val head_ptr = RegInit(0.U(ptrWidth.W))
     val tail_ptr = RegInit(0.U(ptrWidth.W))
-    val freeCount = RegInit(size.U((ptrWidth + 1).W))
 
-    val canEnq = freeCount =/= 0.U 
-    val canDeq = freeCount =/= size.U
+    val canEnq = (tail_ptr + 1.U) =/= head_ptr
+    val canDeq = head_ptr =/= tail_ptr
 
     io.canEnq := canEnq
 
@@ -66,50 +59,28 @@ class InstBuffer(size: Int)(implicit p: Parameters) extends Module {
         }
     }
 
-    val deq_valid = canDeq && deq_item.hit && !io.flush && !io.stall
-
-    for(i <- 0 until size) {
-        val refill_hit = io.refill_mshr_id_valid_i && 
-            io.refill_mshr_id_i === inst_buffer_entries(i).mshr &&
-            inst_buffer_entries(i).valid && !inst_buffer_entries(i).hit &&
-            io.refill_valid_i
-
-        when(io.flush) {
-            inst_buffer_entries(i) := 0.U.asTypeOf(new InstBufferEntry)
-        }
-        .elsewhen((i.U === tail_ptr) && enq_valid) {
-            inst_buffer_entries(i).pc_vec := io.if4_pc_i
-            inst_buffer_entries(i).inst_valid_vec := io.if4_instValid_i
-            inst_buffer_entries(i).inst_vec := io.if4_inst_i
-            inst_buffer_entries(i).pa := io.if4_pa_i
-            inst_buffer_entries(i).branch_info := io.if4_branch_result_i
-            inst_buffer_entries(i).hit := io.if4_icache_hit_i
-            inst_buffer_entries(i).mshr := io.if4_mshr_id_i
-            inst_buffer_entries(i).mshr_valid := io.if4_mshr_id_valid_i
-            inst_buffer_entries(i).offsets := VecInit((0 until p(FETCH_WIDTH)).map(b => 
-                io.if4_pc_i(b)(p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1, p(FETCH_OFFSET))    
-            ))
-            inst_buffer_entries(i).valid := true.B
-        }
-        .otherwise {
-            inst_buffer_entries(i).hit := Mux(refill_hit, true.B, inst_buffer_entries(i).hit)
-            for(b <- 0 until p(FETCH_WIDTH)) {
-                inst_buffer_entries(i).inst_vec(b) := Mux(
-                    refill_hit, io.refill_insts_i(inst_buffer_entries(i).offsets(b)), inst_buffer_entries(i).inst_vec(b))
-            }
-        }
-    }
-
-    when(io.flush) {
-        freeCount := size.U
-    }
-    .elsewhen(enq_valid && !deq_valid) {
-        freeCount := freeCount - 1.U
-    }
-    .elsewhen(!enq_valid && deq_valid) {
-        freeCount := freeCount + 1.U
-    }
+    val deq_valid = 
+        canDeq && (deq_item.hit || io.if5_inst_ready) && 
+        !io.flush && !io.stall
     
+    when(enq_valid) {
+        inst_buffer_entries(tail_ptr).pc_vec := io.if4_pc_i
+        inst_buffer_entries(tail_ptr).inst_valid_vec := io.if4_instValid_i
+        inst_buffer_entries(tail_ptr).inst_vec := io.if4_inst_i
+        inst_buffer_entries(tail_ptr).pa := io.if4_pa_i
+        inst_buffer_entries(tail_ptr).branch_info := io.if4_branch_result_i
+        inst_buffer_entries(tail_ptr).hit := io.if4_icache_hit_i
+        inst_buffer_entries(tail_ptr).mshr := io.if4_mshr_id_i
+        inst_buffer_entries(tail_ptr).mshr_valid := io.if4_mshr_id_valid_i
+        inst_buffer_entries(tail_ptr).offsets := VecInit((0 until p(FETCH_WIDTH)).map(b => 
+            io.if4_pc_i(b)(p(L1CacheOffsetBits) + p(FETCH_OFFSET) - 1, p(FETCH_OFFSET))    
+        ))
+        inst_buffer_entries(tail_ptr).valid := true.B        
+    }
+
+    io.if5_mshr_id_valid := inst_buffer_entries(head_ptr).mshr_valid && canDeq && !io.flush && !io.stall
+    io.if5_mshr_id := inst_buffer_entries(head_ptr).mshr
+
     head_ptr := Mux(
         io.flush, 0.U, head_ptr + deq_valid
     )
@@ -118,8 +89,56 @@ class InstBuffer(size: Int)(implicit p: Parameters) extends Module {
         io.flush, 0.U, tail_ptr + enq_valid
     )
 
+    // to do: choose correct insts and predecode infos
+    val deq_item_br_pred_results = WireInit(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new BranchPredInfo))
+    ))
+
+    for(i <- 0 until p(FETCH_WIDTH)) {
+        deq_item_br_pred_results(i):= deq_item.branch_info(i)
+        deq_item_br_pred_results(i).isCall := Mux(
+            io.if5_inst_ready,
+            io.if5_meta_info(i).isCall,
+            deq_item.branch_info(i).isCall
+        )
+        deq_item_br_pred_results(i).isReturn := Mux(
+            io.if5_inst_ready,
+            io.if5_meta_info(i).isReturn,
+            deq_item.branch_info(i).isReturn
+        )
+        deq_item_br_pred_results(i).isBranch := Mux(
+            io.if5_inst_ready,
+            io.if5_meta_info(i).asUInt.orR,
+            deq_item.branch_info(i).isBranch
+        )
+        deq_item_br_pred_results(i).isCond := Mux(
+            io.if5_inst_ready,
+            io.if5_meta_info(i).isConditionalBranch,
+            deq_item.branch_info(i).isCond
+        )        
+    }
+
     io.if5_pc_o := Mux(deq_valid, deq_item.pc_vec, VecInit(Seq.fill(p(FETCH_WIDTH))(0.U(p(ADDR_WIDTH).W))))
-    io.if5_branch_result_o := Mux(deq_valid, deq_item.branch_info, VecInit(Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new BranchPredInfo))))
+    io.if5_branch_result_o := Mux(
+        deq_valid && deq_item.hit, 
+        deq_item.branch_info,
+        Mux(
+            io.if5_inst_ready, 
+            deq_item_br_pred_results,
+            VecInit(Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new BranchPredInfo)))
+        )
+    )
+
     io.if5_instValid_o := Mux(deq_valid, deq_item.inst_valid_vec, VecInit(Seq.fill(p(FETCH_WIDTH))(false.B)))
-    io.if5_inst_o := Mux(deq_valid, deq_item.inst_vec, VecInit(Seq.fill(p(FETCH_WIDTH))(0.U(p(INST_WIDTH).W))))
+    io.if5_inst_o := Mux(
+        deq_valid && deq_item.hit, 
+        deq_item.inst_vec,
+        Mux(
+            io.if5_inst_ready, 
+            VecInit((0 until p(FETCH_WIDTH)).map(i => 
+                io.if5_cacheline(deq_item.offsets(i))
+            )),
+            VecInit(Seq.fill(p(FETCH_WIDTH))(0.U(p(INST_WIDTH).W)))
+        )
+    )
 }

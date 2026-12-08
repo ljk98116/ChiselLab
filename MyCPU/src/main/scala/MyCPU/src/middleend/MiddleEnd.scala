@@ -27,7 +27,7 @@ class MiddleEnd(implicit p: Parameters) extends Module {
         val commit_redirect = Flipped(DecoupledIO(new CommitUpdateInfo))
         val stall_from_backpipe = Input(Bool())
         val commit_refill_write_back = Flipped(DecoupledIO(Vec((1 << p(AREG_WIDTH)), new RATCommitEntry)))
-        val commit_regid_write_back = Input(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq))
+        val commit_regid_write_back = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq)))
         val commit_robId_write_back = Input(Vec(p(FETCH_WIDTH), new ROBFreeIdWriteReq))
         val loadRAWHarvard = Flipped(DecoupledIO(new LoadRAWHarvardInfo))
         val freeRegIdBufferResp = Output(Vec(p(FETCH_WIDTH), new FreeRegIdBufferReadResp))
@@ -55,7 +55,8 @@ class MiddleEnd(implicit p: Parameters) extends Module {
         val inorder_locs = Input(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
         // from backend
         val aluResult = Input(Vec(p(ALU_NUM), new ALUResult))
-        val ftq_alu_stalls = Output(Vec(p(ALU_NUM), Bool()))
+        val sysResult = Input(Vec(p(SYS_ALU_NUM), new SysResult))
+        val ftq_ex_stalls = Output(Vec(p(ALU_NUM) + p(SYS_ALU_NUM), Bool()))
         // rob deq enable
         val ftq_release_reqs = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FTQReleaseReq)))
     })
@@ -75,7 +76,7 @@ class MiddleEnd(implicit p: Parameters) extends Module {
 
     io.commit_redirect.ready := io.commit_redirect.valid
     
-    ftq.io.flush := flush
+    ftq.io.commit_redirect := io.commit_redirect.bits
     ftq.io.if5_pc_vec := io.if5_pc_vec_i
     ftq.io.if5_instValid := io.if5_instValid_i
     ftq.io.if5_br_pred_info_vec := io.if5_br_pred_info_vec_i
@@ -83,9 +84,11 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     
     ftq_wb_queue.io.flush := flush
     ftq_wb_queue.io.aluResult := io.aluResult
-    io.ftq_alu_stalls := ftq_wb_queue.io.ftq_alu_stalls
+    ftq_wb_queue.io.sysResult := io.sysResult
 
-    ftq.io.wb_aluResult := ftq_wb_queue.io.wb_aluResult
+    io.ftq_ex_stalls := ftq_wb_queue.io.ftq_ex_stalls
+
+    ftq.io.wb_ftq_update := ftq_wb_queue.io.wb_ftq_update
 
     io.wb1_l1_btb_update.bits := ftq.io.wb1_l1_btb_update.bits
     io.wb1_l1_btb_update.valid := ftq.io.wb1_l1_btb_update.valid
@@ -161,7 +164,11 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     checkPointQueue.io.enq := freeRegIdBuffer.io.currentHeads
 
     freeRegIdBuffer.io.checkpointInfo := checkPointQueue.io.deq
-    freeRegIdBuffer.io.writeReq := io.commit_regid_write_back
+    
+    freeRegIdBuffer.io.writeReq.bits := io.commit_regid_write_back.bits
+    freeRegIdBuffer.io.writeReq.valid := io.commit_regid_write_back.valid
+    io.commit_regid_write_back.ready := freeRegIdBuffer.io.writeReq.ready
+
     freeRegIdBuffer.io.busyTables := io.busyTables
 
     mdp.io.loadRAWHarvardInfo <> io.loadRAWHarvard

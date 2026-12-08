@@ -26,7 +26,6 @@ namespace emulator {
       void print_itrace(int hart_id);
       void print_mtrace(int hart_id);
       void print_ftrace(int hart_id);
-      void print_rats(int hart_id);
       void print_cache_stats(int hart_id);
       void print_bpu_stats(int hart_id);
     private:

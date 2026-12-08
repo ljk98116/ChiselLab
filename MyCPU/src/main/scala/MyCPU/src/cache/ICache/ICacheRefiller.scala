@@ -6,6 +6,7 @@ import org.chipsalliance.cde.config._
 
 import MyCPU.config._
 import MyCPU.io._
+import _root_.MyCPU.cache
 
 // if1 judge if mshr item can merge
 // do replace policy read when at sRead's last cycle
@@ -13,8 +14,9 @@ import MyCPU.io._
 class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module {
     val pa_bits = (new PhysicalAddress).GetWidth
     val io = IO(new Bundle {
+        val flush = Input(Bool())
         // from icache sram
-        val if1_icache_refill_req = Input(new CacheRefillReq)
+        val if2_icache_refill_req = Input(new CacheRefillReq)
         // to pipeline if2 stage
         val if2_mshr_id = Output(UInt(log2Ceil(MSHRQueueSize).W))
         val if2_mshr_id_valid = Output(Bool())
@@ -22,14 +24,19 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
         val icacheReplaceRefillReq = Output(new ReplacePolicyRefillReqInfo)
         // to icache sram
         val icache_refill_resp = Output(new ICacheRefillResp)
-        val icache_refill_mshr_id = Output(UInt(log2Ceil(MSHRQueueSize).W))
-        val icache_refill_mshr_id_valid = Output(Bool())
         val if2_mshr_enqReady = Output(Bool())
+        // from pipeline if5 stage
+        val if5_mshr_id_valid = Input(Bool())
+        val if5_mshr_id   = Input(UInt(log2Ceil(MSHRQueueSize).W))   
+        val if5_inst_ready = Output(Bool()) 
+        val if5_cacheline = Output(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W))) 
+        val if5_meta_info = Output(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))   
         // as master send req to crossbar
         val axi4_master = new AXI4(pa_bits, p(DATA_WIDTH), 4)
     })
 
     val mshr_buffer = Module(new ICacheMSHRQueue(MSHRQueueSize))
+    val predecoder = Module(new PreDecode)
     // not used as a reg, because
     val refill_start = WireInit(false.B)
 
@@ -45,11 +52,14 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
         Seq.fill(burst_len)(0.U(p(DATA_WIDTH).W))
     ))
 
-    val beatCnt = RegInit(0.U(p(L1CacheOffsetBits).W))
+    val beatCnt = RegInit(0.U(log2Ceil(burst_len).W))
 
-    mshr_buffer.io.enq := io.if1_icache_refill_req.asTypeOf(new CacheRefillReq)
+    mshr_buffer.io.enq := io.if2_icache_refill_req.asTypeOf(new CacheRefillReq)
     // sIdle read MSHRQueue deq
     mshr_buffer.io.deq_ready := (state === sResp)
+    mshr_buffer.io.flush := io.flush
+    mshr_buffer.io.if5_mshr_id := io.if5_mshr_id
+    mshr_buffer.io.if5_mshr_id_valid := io.if5_mshr_id_valid
 
     io.if2_mshr_enqReady := mshr_buffer.io.enq_ready
 
@@ -75,7 +85,7 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     // AR Channel
     io.axi4_master.ar.bits.id := 0.U
     io.axi4_master.ar.bits.burst := 1.U
-    io.axi4_master.ar.bits.addr := refill_pa.bits
+    io.axi4_master.ar.bits.addr := mshr_buffer.io.deq.paddr.bits
     io.axi4_master.ar.bits.len := (burst_len - 1).U
     io.axi4_master.ar.bits.size := log2Ceil(p(DATA_WIDTH) / 8).U // 4bytes/beat
 
@@ -85,7 +95,8 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     io.axi4_master.r.ready := (state === sRead)
 
     // resp
-    io.icache_refill_resp.valid := (state === sResp)
+    io.icache_refill_resp.valid := (state === sResp && !io.flush)
+
     for(i <- 0 until p(L1CacheLineLength)) {
         if((i % 2) == 0) {
             io.icache_refill_resp.data(i) := cacheLineBuffer(i / 2)(p(INST_WIDTH) - 1, 0)
@@ -94,6 +105,9 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
             io.icache_refill_resp.data(i) := cacheLineBuffer(i / 2)(p(DATA_WIDTH) - 1, p(INST_WIDTH))
         }
     }
+
+    predecoder.io.inst := io.icache_refill_resp.data
+    io.icache_refill_resp.metaInfo := predecoder.io.icacheBranchMetaInfo
 
     io.icache_refill_resp.pa := refill_pa
 
@@ -106,22 +120,28 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     // FSM
     switch(state) {
         is(sIdle) {
-            when(refill_start) {
+            when(refill_start && !io.flush) {
                 state := sAddr
             }
         }
         is(sAddr) {
-            when(io.axi4_master.ar.fire) {
+            when(io.axi4_master.ar.fire && !io.flush) {
                 state := sRead
+            }
+            .elsewhen(io.flush) {
+                state := sIdle
             }
         }
         is(sRead) {
-            when(io.axi4_master.r.fire) {
+            when(io.axi4_master.r.fire && !io.flush) {
                 cacheLineBuffer(beatCnt) := io.axi4_master.r.bits.data
                 beatCnt := beatCnt + 1.U
                 when(io.axi4_master.r.bits.last) {
                     state := sResp
                 }
+            }
+            .elsewhen(io.flush) {
+                state := sIdle
             }
         }
         is(sResp) {
@@ -133,6 +153,12 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     io.if2_mshr_id := mshr_buffer.io.mshr_id
     io.if2_mshr_id_valid := mshr_buffer.io.mshr_id_valid
 
-    io.icache_refill_mshr_id := refill_mshr_id
-    io.icache_refill_mshr_id_valid := refill_mshr_id_valid
+    mshr_buffer.io.icache_refill_valid := io.icache_refill_resp.valid
+    mshr_buffer.io.icache_refill_mshr_id := refill_mshr_id
+    mshr_buffer.io.icache_refill_data := io.icache_refill_resp.data
+    mshr_buffer.io.icache_meta_info := io.icache_refill_resp.metaInfo
+
+    io.if5_inst_ready := mshr_buffer.io.if5_inst_ready
+    io.if5_cacheline := mshr_buffer.io.if5_cacheline
+    io.if5_meta_info := mshr_buffer.io.if5_meta_info
 }

@@ -24,5 +24,5 @@ class DecodeResultBundle(implicit p: Parameters) extends Bundle with HasValid {
     val HasRs1 = Bool()
     val HasRs2 = Bool()
     val HasRd = Bool()
-    val FTQId = UInt(ptrWidth.W)
+    val FTQId = UInt(p(FTQ_SIZE).W)
 }
