@@ -31,8 +31,6 @@ class BackEnd(implicit p: Parameters) extends Module {
         // to middle end
         val issue0_stall = Output(Bool())
         val freeRegIdBufferResp = Input(Vec(p(FETCH_WIDTH), new FreeRegIdBufferReadResp))
-        val busyTableCheckPoint = Input(new CheckPointInfo)
-        val busyTableCheckPoints = Output(Vec(p(FETCH_WIDTH), UInt(preg_num.W)))
         val commit_refill_write_back = DecoupledIO(Vec((1 << p(AREG_WIDTH)), new RATCommitEntry))
         val freeRegIdBufferUpdate = DecoupledIO(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq))
         val freeRobIdBufferUpdate = Output(Vec(p(FETCH_WIDTH), new ROBFreeIdWriteReq))
@@ -40,6 +38,7 @@ class BackEnd(implicit p: Parameters) extends Module {
         val robTailPtr = Output(UInt(p(ROBID_WIDTH).W))
         val aluResult = Output(Vec(p(ALU_NUM), new ALUResult))
         val sysResult = Output(Vec(p(SYS_ALU_NUM), new SysResult))
+        val commit2_has_checkpoint = Output(Bool())
         // from middle end
         val dispatch1_uops = Input(Vec(p(FETCH_WIDTH), new uOp))
         val inorder_locs = Output(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
@@ -164,11 +163,18 @@ class BackEnd(implicit p: Parameters) extends Module {
     exStage.io.div_items := regReadStage.io.div_items_ready
     exStage.io.rem_items := regReadStage.io.rem_items_ready
 
-    exStage.io.alu_stalls := VecInit((0 until p(ALU_NUM)).map(i => prf.io.stall_wb1_alus(i) || io.ftq_ex_stalls(i)))
-    exStage.io.ldu_stalls := prf.io.stall_wb1_ldus
-    exStage.io.sys_stalls := VecInit(
-        (0 until p(SYS_ALU_NUM)).map(i => prf.io.stall_wb1_sys(i) || io.ftq_ex_stalls(i + p(ALU_NUM)))
-    )
+    exStage.io.alu_stalls := VecInit((0 until p(ALU_NUM)).map(
+        i => prf.io.stall_wb1_alus(i) || io.ftq_ex_stalls(i) || rob.io.alu_stalls(i)
+    ))
+
+    exStage.io.ldu_stalls := VecInit((0 until p(LDU_NUM)).map(
+        i => prf.io.stall_wb1_ldus(i) || rob.io.ldu_stalls(i)
+    ))
+    
+    exStage.io.sys_stalls := VecInit((0 until p(SYS_ALU_NUM)).map(
+        i => prf.io.stall_wb1_sys(i) || io.ftq_ex_stalls(i + p(ALU_NUM)) || rob.io.sys_stalls(i)
+    ))
+
     exStage.io.mult_stalls := prf.io.stall_wb1_mult
     exStage.io.div_stalls := prf.io.stall_wb1_div
     exStage.io.rem_stalls := prf.io.stall_wb1_rem
@@ -255,9 +261,6 @@ class BackEnd(implicit p: Parameters) extends Module {
     prf.io.remResult := exStage.io.remResult
 
     prf.io.freeRegIdBufferResp := io.freeRegIdBufferResp
-    prf.io.busyTableCheckPoint := io.busyTableCheckPoint
-
-    io.busyTableCheckPoints := prf.io.busyTableCheckPoints
 
     regReadStage.io.prf_read_resp_1 := prf.io.prf_read_resp_1
     regReadStage.io.prf_read_resp_2 := prf.io.prf_read_resp_2
@@ -276,7 +279,7 @@ class BackEnd(implicit p: Parameters) extends Module {
     rob.io.commit1_load_raw_harvards_i := loadBuffer.io.load_raw_harvards
 
     io.load_raw_harvards <> rob.io.commit2_load_raw_harvards
-
+    io.commit2_has_checkpoint := rob.io.commit2_has_checkpoint
     io.commit_redirect <> rob.io.commit_redirect
 
     io.freeRegIdBufferUpdate.bits := rob.io.freeRegIdBufferUpdate.bits

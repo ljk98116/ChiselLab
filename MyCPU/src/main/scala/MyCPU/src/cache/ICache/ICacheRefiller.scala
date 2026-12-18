@@ -92,10 +92,10 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     io.axi4_master.ar.valid := (state === sAddr)
 
     // R Channel
-    io.axi4_master.r.ready := (state === sRead)
+    io.axi4_master.r.ready := (state === sRead) || (state === sAddr)
 
     // resp
-    io.icache_refill_resp.valid := (state === sResp && !io.flush)
+    io.icache_refill_resp.valid := state === sResp
 
     for(i <- 0 until p(L1CacheLineLength)) {
         if((i % 2) == 0) {
@@ -120,28 +120,22 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     // FSM
     switch(state) {
         is(sIdle) {
-            when(refill_start && !io.flush) {
+            when(refill_start) {
                 state := sAddr
             }
         }
         is(sAddr) {
-            when(io.axi4_master.ar.fire && !io.flush) {
+            when(io.axi4_master.ar.fire) {
                 state := sRead
-            }
-            .elsewhen(io.flush) {
-                state := sIdle
             }
         }
         is(sRead) {
-            when(io.axi4_master.r.fire && !io.flush) {
+            when(io.axi4_master.r.fire) {
                 cacheLineBuffer(beatCnt) := io.axi4_master.r.bits.data
                 beatCnt := beatCnt + 1.U
                 when(io.axi4_master.r.bits.last) {
                     state := sResp
                 }
-            }
-            .elsewhen(io.flush) {
-                state := sIdle
             }
         }
         is(sResp) {

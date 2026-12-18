@@ -18,50 +18,29 @@ class PRFTable(size: Int, id: Int)(implicit p: Parameters) extends Module {
         val write_req = Input(new PRFWriteReq)
     })
 
-    if(!p(SIM_FLAG)) {
-        val pregfiles = Seq.tabulate(2)(
-            i => Module(new LUTRAMImpl(size, UInt(p(DATA_WIDTH).W), "prf_bank" + id.toString + "_" + i.toString))
-        )
+    val pregfiles = Seq.tabulate(2)(
+        i => Module(new LUTRAMImpl(size, UInt(p(DATA_WIDTH).W), "prf_bank" + id.toString + "_" + i.toString))
+    )
 
-        for(i <- 0 until 2) {
-            pregfiles(i).io.en := !(reset.asBool)
-            pregfiles(i).io.wen := false.B
-            pregfiles(i).io.raddr := 0.U
-            pregfiles(i).io.waddr := 0.U
-            pregfiles(i).io.wdata := 0.U
-            pregfiles(i).io.mask := ~(0.U)(p(DATA_WIDTH).W)
-            when(io.read_reqs(i).pd === io.write_req.pd && io.read_reqs(i).valid && io.write_req.valid) {
-                io.read_resps(i) := io.write_req.result
-            }.otherwise {
-                pregfiles(i).io.raddr := io.read_reqs(i).pd(p(PREG_WIDTH) - 1, bankBits)
-                io.read_resps(i) := Mux(io.read_reqs(i).valid, pregfiles(i).io.rdata, 0.U)
-            }
-
-            when(io.write_req.valid) {
-                pregfiles(i).io.wen := true.B
-                pregfiles(i).io.waddr := io.write_req.pd(p(PREG_WIDTH) - 1, bankBits)
-                pregfiles(i).io.mask := ~(0.U)(p(DATA_WIDTH).W)
-                pregfiles(i).io.wdata := io.write_req.result
-            }
+    for(i <- 0 until 2) {
+        pregfiles(i).io.en := !(reset.asBool)
+        pregfiles(i).io.wen := false.B
+        pregfiles(i).io.raddr := 0.U
+        pregfiles(i).io.waddr := 0.U
+        pregfiles(i).io.wdata := 0.U
+        pregfiles(i).io.mask := ~(0.U)(p(DATA_WIDTH).W)
+        when(io.read_reqs(i).pd === io.write_req.pd && io.read_reqs(i).valid && io.write_req.valid && io.write_req.HasRd) {
+            io.read_resps(i) := io.write_req.result
+        }.otherwise {
+            pregfiles(i).io.raddr := io.read_reqs(i).pd(p(PREG_WIDTH) - 1, bankBits)
+            io.read_resps(i) := Mux(io.read_reqs(i).valid, pregfiles(i).io.rdata, 0.U)
         }
-    }
-    else {
-        val pregfiles = Seq.tabulate(2)(
-            // i => Module(new LUTRAMImpl(size, UInt(p(DATA_WIDTH).W), "prf_bank" + id.toString + "_" + i.toString))
-            i => RegInit(VecInit(Seq.fill(size)(0.U(p(DATA_WIDTH).W))))
-        )
 
-        for(i <- 0 until 2) {
-            when(io.read_reqs(i).pd === io.write_req.pd && io.read_reqs(i).valid && io.write_req.valid) {
-                io.read_resps(i) := io.write_req.result
-            }.otherwise {
-                io.read_resps(i) := Mux(io.read_reqs(i).valid, 
-                    pregfiles(i)(io.read_reqs(i).pd(p(PREG_WIDTH) - 1, bankBits)), 0.U)
-            }
-            
-            when(io.write_req.valid) {
-                pregfiles(i)(io.write_req.pd(p(PREG_WIDTH) - 1, bankBits)) := io.write_req.result
-            }            
+        when(io.write_req.valid && io.write_req.HasRd) {
+            pregfiles(i).io.wen := true.B
+            pregfiles(i).io.waddr := io.write_req.pd(p(PREG_WIDTH) - 1, bankBits)
+            pregfiles(i).io.mask := ~(0.U)(p(DATA_WIDTH).W)
+            pregfiles(i).io.wdata := io.write_req.result
         }
     }
 }
@@ -90,10 +69,6 @@ class PRF(implicit p: Parameters) extends Module {
         val remResult = Input(Vec(p(DIV_NUM), new ALUResult))
 
         val freeRegIdBufferResp = Input(Vec(p(FETCH_WIDTH), new FreeRegIdBufferReadResp))
-
-        // may account for busytable checkpoint
-        val busyTableCheckPoints = Output(Vec(p(FETCH_WIDTH), UInt(preg_num.W)))
-        val busyTableCheckPoint = Input(new CheckPointInfo) 
         
         // busy table io
         val busyTable = Output(UInt((preg_num).W))
@@ -147,14 +122,18 @@ class PRF(implicit p: Parameters) extends Module {
     )
 
     busyTableAfterRenameVec(0) := busyTable | (io.freeRegIdBufferResp(0).valid << io.freeRegIdBufferResp(0).preg)
-    io.busyTableCheckPoints(0) := busyTableAfterRenameVec(0)
+    // checkPoint uses busyTable after rename unless need to replay old pc[to do, load raw error]
     for(i <- 1 until p(FETCH_WIDTH)) {
         busyTableAfterRenameVec(i) := busyTableAfterRenameVec(i-1) | (io.freeRegIdBufferResp(i).valid << io.freeRegIdBufferResp(i).preg)
-        io.busyTableCheckPoints(i) := busyTableAfterRenameVec(i)
     }
 
-    // use the last fetched inst
-    busyTableAfterWb(0) := busyTableAfterRenameVec(p(FETCH_WIDTH) - 1) & ~(1.U  << prfWbQueue.io.deqs(0).pd)
+    // use the last fetched inst, need to judge HasPd
+    busyTableAfterWb(0) := Mux(
+        prfWbQueue.io.deqs(0).HasRd,
+        busyTableAfterRenameVec(p(FETCH_WIDTH) - 1) & ~(1.U  << prfWbQueue.io.deqs(0).pd),
+        busyTableAfterRenameVec(p(FETCH_WIDTH) - 1)
+    )
+
     for(i <- 1 until bank_num) {
         when(prfWbQueue.io.deqs(i).HasRd) {
             busyTableAfterWb(i) := busyTableAfterWb(i-1) & ~(1.U  << prfWbQueue.io.deqs(i).pd)
@@ -164,10 +143,11 @@ class PRF(implicit p: Parameters) extends Module {
         }
     }
 
-    busyTable := Mux(
-        io.flush, io.busyTableCheckPoint.busyTable, 
-        busyTableAfterWb(bank_num - 1)
-    )
+    // flush send to middleend cost 1 period
+    val last_flush = RegInit(false.B)
+    last_flush := io.flush
+
+    busyTable := busyTableAfterWb(bank_num - 1)
 
     io.busyTable := busyTable
 }

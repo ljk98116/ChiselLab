@@ -67,7 +67,11 @@ class ICacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
         mshr_queue(i).valid && (
             mshr_queue(i).paddr.bits(mshr_queue(i).paddr.getWidth - 1, p(FETCH_OFFSET) + p(L1CacheOffsetBits)) === 
             io.enq.pa.bits(io.enq.pa.getWidth - 1, p(FETCH_OFFSET) + p(L1CacheOffsetBits))
-        ) && (head_ptr =/= tail_ptr)
+        ) &&  
+        (
+            (head_ptr < tail_ptr && i.U >= head_ptr && i.U < tail_ptr) || 
+            (head_ptr > tail_ptr && (i.U >= head_ptr || i.U < tail_ptr))
+        )
     ))
     val can_merge   = merge_vec.asUInt.orR
     val merge_id    = PriorityEncoder(merge_vec)

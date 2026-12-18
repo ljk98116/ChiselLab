@@ -38,7 +38,7 @@ class LoadQueue(implicit p: Parameters) extends Module {
   freeIdBuffer.io.flush := io.flush
   freeIdBuffer.io.stalls := io.stalls
 
-  val canEnq = freeIdBuffer.io.deqReady
+  val canEnq = freeIdBuffer.io.deqReady && !io.flush
   class BufferItem extends Bundle with HasValid {
     val uOp = new uOp
     val loc = UInt(ptrWidth.W)

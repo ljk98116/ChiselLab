@@ -1,6 +1,6 @@
 # build verilator CPU C++ model
 # chisel -> verilog -> cpp      -> obj_file
-#            		   dpicpp   -> obj_file
+#                        dpicpp   -> obj_file
 PROJ=MyCPU
 ARCH=RV64I
 TOP=L1Core
@@ -9,11 +9,15 @@ HOME=/home/ljk/Arch/ChiselLab
 ISA_TESTS_DIR=/opt/riscv/target/share/riscv-tests/isa
 BENCHMARK_TESTS_DIR=/opt/riscv/target/share/riscv-tests/benchmarks
 
-CC = g++
+# NOTE: if clang++-20 keeps crashing with "stack smashing", switch to:
+#   CC = g++
+CC = clang++-20
 VERILATOR = verilator
 
 # verilator compile speed up
-VERILATOR_FLAGS = --cc -O3 -Wall --x-assign fast --x-initial fast --Wno-lint
+# CHANGED: -O3 -> -O2  (reduces translation memory pressure and clang frontend stress)
+# If still failing, try -O1 or even -O0 as a last resort.
+VERILATOR_FLAGS = --cc -O2 -Wall --x-assign fast --x-initial fast --Wno-lint
 SIMFLAGS = --trace --trace-fst -DSIMFLAG=1
 
 # find all sources
@@ -33,8 +37,10 @@ INC_PATH = $(HOME)/$(PROJ)/src/main/resources/csrc/verilator_model/include \
 INCFLAGS = $(addprefix -I , $(INC_PATH)) -Ibuild
 SIM_INCFLAGS = $(addprefix -I , $(INC_PATH)) -Ibuild_sim
 
-CXXFLAG = $(INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -DARCH=$(ARCH) -fPIC -shared
-SIM_CXXFLAG = $(SIM_INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -DARCH=$(ARCH) -fPIC -shared -DSIMFLAG=1
+CXXFLAG = $(INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -DARCH=$(ARCH) \
+-fPIC -shared
+SIM_CXXFLAG = $(SIM_INCFLAGS) -DTOP_NAME="\"V$(TOP)\"" -DARCH=$(ARCH) \
+-fPIC -shared -DSIMFLAG=1
 
 CXXFLAG := $(addprefix -CFLAGS , $(CXXFLAG))
 SIM_CXXFLAG := $(addprefix -CFLAGS , $(SIM_CXXFLAG))
@@ -82,29 +88,45 @@ verilog:
 test:
 	@mill $(PROJ).test
 
+# CHANGED: ulimit -s unlimited now applied in the SAME shell as verilator
+#          (must be joined with '; \', not on a separate line)
+# CHANGED: mkdir -> mkdir -p
 .PHONY: cpp
 cpp: $(RTL_SRC) $(CXXSRC)
 	@rm -rf $(OBJ_DIR)
-	@mkdir $(OBJ_DIR)
+	@mkdir -p $(OBJ_DIR)
+	ulimit -s unlimited; \
 	$(VERILATOR) $(VERILATOR_FLAGS) $(CXXFLAG) -LDFLAGS "-llz4" \
 	$(RTL_SRC) $(CXXSRC) \
 	--top $(TOP) \
 	--Mdir $(OBJ_DIR)
 
+# CHANGED: same as cpp — ulimit -s unlimited joined to verilator invocation
 .PHONY: sim_cpp
 sim_cpp: $(RTL_SRC) $(CXXSRC)
 	@rm -rf $(SIM_OBJ_DIR)
-	@mkdir $(SIM_OBJ_DIR)
+	@mkdir -p $(SIM_OBJ_DIR)
+	ulimit -s unlimited; \
 	$(VERILATOR) $(VERILATOR_FLAGS) $(SIM_CXXFLAG) $(SIMFLAGS) -LDFLAGS "-llz4" \
 	$(RTL_SRC) $(CXXSRC) \
 	--top $(TOP) \
 	--Mdir $(SIM_OBJ_DIR)
 
+# CHANGED: CCACHE_PCH_EXTSUM and ulimit are now joined with '; \' to the
+#          same shell as make (previously they had no effect because each
+#          Make recipe line runs in its own shell).
+# CHANGED: added -j2 to limit parallel compiles and avoid OOM.
+# NOTE:    if this still OOMs, reduce to -j1.
 $(TARGET): cpp
-	cd $(OBJ_DIR) && make -f V$(TOP).mk OPT_FAST="-O1" OPT_SLOW="-O1" OPT_GLOBAL="-O1" && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
+	export CCACHE_PCH_EXTSUM=true; \
+	ulimit -s unlimited; \
+	cd $(OBJ_DIR) && make -j2 -f V$(TOP).mk && ar -x libV$(TOP).a && clang++-20 -shared -o $@ *.o $(LDFLAGS) && cd ..
 
+# CHANGED: same fixes as $(TARGET)
 $(SIM_TARGET): sim_cpp
-	cd $(SIM_OBJ_DIR) && make -f V$(TOP).mk OPT_FAST="-O1" OPT_SLOW="-O1" OPT_GLOBAL="-O1" && ar -x libV$(TOP).a && g++ -shared -o $@ *.o $(LDFLAGS) && cd ..
+	export CCACHE_PCH_EXTSUM=true; \
+	ulimit -s unlimited; \
+	cd $(SIM_OBJ_DIR) && make -j2 -f V$(TOP).mk && ar -x libV$(TOP).a && clang++-20 -shared -o $@ *.o $(LDFLAGS) && cd ..
 
 .PHONY: clean
 clean:

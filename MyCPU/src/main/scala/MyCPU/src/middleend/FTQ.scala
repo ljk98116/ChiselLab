@@ -112,11 +112,11 @@ class FTQ(implicit p: Parameters) extends Module {
 
   io.wb1_l1_btb_update.valid := (0 until bankNum).map(b => {
     headItems(b).valid && headRdys(b) && headAtROBTops(b) || !headItems(b).valid
-  }).reduce(_&_)
+  }).reduce(_|_)
 
   io.wb1_predictor_update.valid := (0 until bankNum).map(b => {
     headItems(b).valid && headRdys(b) && headAtROBTops(b) || !headItems(b).valid
-  }).reduce(_&_)
+  }).reduce(_|_)
 
   // get minredirect idx
   val minredirect_idx = WireInit(0.U(log2Ceil(p(FETCH_WIDTH)).W))
@@ -124,14 +124,14 @@ class FTQ(implicit p: Parameters) extends Module {
   // when recv flush signal, headItems is valid to update l1 btb & predictor
   for(i <- 0 until p(FETCH_WIDTH)) {
     io.wb1_l1_btb_update.bits(i).valid := headItems(i).valid && 
-      io.commit_redirect.flush && i.U <= io.commit_redirect.redirectIdx
+      !(io.commit_redirect.flush && i.U > io.commit_redirect.redirectIdx)
     io.wb1_l1_btb_update.bits(i).pc := headItems(i).pc
     io.wb1_l1_btb_update.bits(i).target := headRealTargets(i)
     io.wb1_l1_btb_update.bits(i).isCall := headItems(i).branch_pred_info.isCall
     io.wb1_l1_btb_update.bits(i).isReturn := headItems(i).branch_pred_info.isReturn
 
     io.wb1_predictor_update.bits(i).valid := headItems(i).valid && 
-      io.commit_redirect.flush && i.U <= io.commit_redirect.redirectIdx
+      !(io.commit_redirect.flush && i.U > io.commit_redirect.redirectIdx)
     io.wb1_predictor_update.bits(i).pc := headItems(i).pc
     io.wb1_predictor_update.bits(i).counter := headItems(i).branch_pred_info.counter
     io.wb1_predictor_update.bits(i).misPred := headHasPredErrors(i)

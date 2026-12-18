@@ -162,36 +162,17 @@ class GSharePredictor(implicit p: Parameters) extends Predictor {
 
         val wb3_bankId   = RegNext(wb2_bankId)
         val wb3_bankRow  = RegNext(wb2_bankRow)
-        val wb3_taken    = RegNext(wb2_update(i).taken)
-        val wb3_valid    = RegNext(wb2_update(i).valid)
 
         val wb3_nextTaken    = RegNext(wb2_nextTaken)
         val wb3_nextNotTaken = RegNext(wb2_nextNotTaken)
 
         val wb3_next =
-            Mux(wb3_taken, wb3_nextTaken, wb3_nextNotTaken)
+            Mux(wb3_update(i).taken, wb3_nextTaken, wb3_nextNotTaken)
 
-        // when(wb2_update(i).valid) {
-        //     printf(p"""
-        //     [DEBUG]
-        //     pc=${wb2_update(i).pc}
-        //     ghist_used=${wb2_update(i).ghist}
-        //     index=${wb2_updatePhtIndex}
-        //     """)
-        // }
-
-        // when(io.if0_req(i).valid) {
-        //     printf(p"""
-        //     [PREDICT]
-        //     pc=${io.if0_req(i).pc}
-        //     ghist=${ghist_spec}
-        //     index=${if0_phtReqIndex(i)}
-        //     """)
-        // }
         wb3_bankId_vec(i)         := wb3_bankId
         wb3_bankRow_vec(i)        := wb3_bankRow
         wb3_nextPhtResult_vec(i)  := wb3_next
-        wb3_valid_vec(i)          := wb3_valid
+        wb3_valid_vec(i)          := wb3_update(i).valid
     }
 
     // now update done

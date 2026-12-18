@@ -38,7 +38,7 @@ class L1Core(implicit p: Parameters) extends Module {
   val front_end_broadcaster = Module(new RedirectBroadcaster)
 
   val middleend_freeregid_broadcaster = Module(new BroadCaster(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq)))
-
+  
   // to do: axi crossbar
   val crossbar = Module(new AXI4Crossbar(1, 2))
 
@@ -112,10 +112,7 @@ class L1Core(implicit p: Parameters) extends Module {
   backEnd.io.sys_uops := middleEnd.io.sys_uops
 
   backEnd.io.freeRegIdBufferResp := middleEnd.io.freeRegIdBufferResp
-  backEnd.io.busyTableCheckPoint := middleEnd.io.checkPointInfo
   backEnd.io.dispatch1_uops := middleEnd.io.inorder_uops
-  
-  middleEnd.io.busyTables := backEnd.io.busyTableCheckPoints
 
   middleEnd.io.commit_regid_write_back.bits := middleend_freeregid_broadcaster.io.req_output
   middleEnd.io.commit_regid_write_back.valid := middleend_freeregid_broadcaster.io.valid_output
@@ -129,6 +126,7 @@ class L1Core(implicit p: Parameters) extends Module {
   middleEnd.io.inorder_locs := backEnd.io.inorder_locs
   middleEnd.io.aluResult := backEnd.io.aluResult
   middleEnd.io.sysResult := backEnd.io.sysResult
+  middleEnd.io.commit2_has_checkpoint := RegNext(backEnd.io.commit2_has_checkpoint)
 
   middleEnd.io.stall_from_backpipe := backEnd.io.issue0_stall
   middleEnd.io.loadRAWHarvard <> backEnd.io.load_raw_harvards

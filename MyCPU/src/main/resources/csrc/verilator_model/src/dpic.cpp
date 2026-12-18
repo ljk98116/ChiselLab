@@ -42,7 +42,7 @@ extern "C" void commit(
 
       if(real_valids[i]) {
         dut_commit_pcs[hart_id][commit_num] = pc;
-        if(real_hasrds[i]) {
+        if(real_hasrds[i] && real_rds[i] > 0 && real_rds[i] < 32) {
           dut_gprs[hart_id][real_rds[i]] = result;
         }
         ++commit_num;

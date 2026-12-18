@@ -1,27 +1,6 @@
 #include <dutmodels/cpu/cpu_state.hpp>
 
 namespace emulator {
-  enum class CSRID : int32_t {
-    stvec = 0x105,
-    satp = 0x180,
-
-    mstatus = 0x300,
-    medeleg = 0x302,
-    mideleg = 0x303,
-    mie = 0x304,
-    mtvec = 0x305,
-
-    mepc = 0x341,
-    mcause = 0x342,
-
-    pmpcfg0 = 0x3A0,
-    pmpaddr0 = 0x3B0,
-
-    mnstatus = 0x744,
-
-    mhartid = 0xF14,
-  };
-
   std::vector<CSRID> supported_csr_ids = {
     CSRID::stvec,
     CSRID::satp,

@@ -8,7 +8,6 @@ import org.chipsalliance.cde.config._
 import MyCPU.config._
 import MyCPU.io._
 import MyCPU.utils._
-import chisel3.experimental.dataview.DataViewable
 
 class ROBFreeIdBuffer(implicit p: Parameters) extends Module {
     val io = IO(new Bundle {
@@ -29,7 +28,7 @@ class ROBFreeIdBuffer(implicit p: Parameters) extends Module {
     val buffers = RegInit(VecInit(
         Seq.tabulate(p(FETCH_WIDTH))(
             b => VecInit(Seq.tabulate(perBankSize)(
-                i => (b * perBankSize + i).U(p(PREG_WIDTH).W)
+                i => (i * p(FETCH_WIDTH) + b).U(p(ROBID_WIDTH).W)
             ))
         )
     ))
@@ -64,7 +63,7 @@ class ROBFreeIdBuffer(implicit p: Parameters) extends Module {
     when(io.flush || reset.asBool) {
         for(i <- 0 until p(FETCH_WIDTH)) {
             for(j <- 0 until perBankSize) {
-                buffers(i)(j) := (i * perBankSize + j).U
+                buffers(i)(j) := (j * p(FETCH_WIDTH) + i).U
             }
             heads(i) := 0.U
             tails(i) := (perBankSize - 1).U

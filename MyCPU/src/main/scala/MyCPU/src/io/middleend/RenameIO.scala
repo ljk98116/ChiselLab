@@ -27,6 +27,7 @@ class uOp(implicit p: Parameters) extends Bundle with HasValid {
     val HasRs1 = Bool()
     val HasRs2 = Bool()
     val HasRd = Bool()
+    val HasOldPd = Bool()
     val ps1 = UInt(p(PREG_WIDTH).W)
     val ps2 = UInt(p(PREG_WIDTH).W)
     val pd = UInt(p(PREG_WIDTH).W)
@@ -46,5 +47,4 @@ class CheckPointInfo(implicit p: Parameters) extends Bundle with HasValid {
     
     val valid = Bool()
     val freeRegIdBufferHeads = Vec(p(FETCH_WIDTH), UInt(ptrWidth.W))
-    val busyTable = UInt(totalSize.W)
 }

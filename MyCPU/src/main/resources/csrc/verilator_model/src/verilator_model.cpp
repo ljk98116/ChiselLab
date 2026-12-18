@@ -159,6 +159,19 @@ extern "C" {
     for(int i=0;i<=MAX_HART_ID;++i) {
       for(auto& csr_id: supported_csr_ids) {
         csrs[i][(int)csr_id] = 0;
+        // according to spike result
+        if(csr_id == CSRID::mhartid) {
+          csrs[i][(int)csr_id] = i;
+        }
+        if(csr_id == CSRID::mstatus) {
+          csrs[i][(int)csr_id] = 0xA00000000ULL;
+        }
+        if(csr_id == CSRID::pmpcfg0) {
+          csrs[i][(int)csr_id] = 0x0000001fULL;
+        }
+        if(csr_id == CSRID::pmpaddr0) {
+          csrs[i][(int)csr_id] = 0x3fffffffffffffULL;
+        }
       }
     }
     return true;

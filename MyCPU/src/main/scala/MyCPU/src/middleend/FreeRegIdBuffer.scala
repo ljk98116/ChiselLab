@@ -25,9 +25,7 @@ class FreeRegIdBuffer(implicit p: Parameters) extends Module {
         val deqReady = Output(Bool())
         // from commit stage
         val writeReq = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq)))
-        // from prf
-        val busyTables = Input(Vec(p(FETCH_WIDTH), UInt(totalSize.W)))
-        // from checkPointQueue
+        // from checkPointQueue, used to recover freereglist status when commit_redirect
         val checkpointInfo = Input(new CheckPointInfo)
         // to checkpointQueue
         val currentHeads = Output(Vec(p(FETCH_WIDTH), new CheckPointInfo))
@@ -38,7 +36,11 @@ class FreeRegIdBuffer(implicit p: Parameters) extends Module {
 
     val banks = RegInit(VecInit(
         Seq.tabulate(p(FETCH_WIDTH))(
-            b => VecInit(Seq.tabulate(perBankSize)(i => ((b << (p(PREG_WIDTH) - p(FETCH_WIDTH))) + i).U(p(PREG_WIDTH).W)))
+            b => VecInit(
+                Seq.tabulate(perBankSize)(i => 
+                    (i * p(FETCH_WIDTH) + b).U(p(PREG_WIDTH).W)
+                )
+            )
         )
     ))
 
@@ -69,21 +71,20 @@ class FreeRegIdBuffer(implicit p: Parameters) extends Module {
             Seq.fill(p(FETCH_WIDTH))(0.U(ptrWidth.W))
         ))
 
-        // assume regids in front of i are used
-        for(j <- 0 until i) {
+        // assume regids in front of i and includes i are used
+        for(j <- 0 until i + 1) {
             currentHeads(j) := heads(j) + (io.readReq(j).valid & canDeq(j))
         }
 
-        for(j <- i until p(FETCH_WIDTH)) {
+        for(j <- i + 1 until p(FETCH_WIDTH)) {
             currentHeads(j) := heads(j)
         }
 
         io.currentHeads(i).valid := io.readReq(i).is_checkPoint
         io.currentHeads(i).freeRegIdBufferHeads := currentHeads
-        io.currentHeads(i).busyTable := io.busyTables(i)
 
         heads(i) := Mux(
-            io.checkpointInfo.valid && !io.writeReq.bits(i).valid, // is it a normal commit
+            io.checkpointInfo.valid,
             io.checkpointInfo.freeRegIdBufferHeads(i), 
             heads(i) + (canDeq(i) & io.readReq(i).valid)
         )

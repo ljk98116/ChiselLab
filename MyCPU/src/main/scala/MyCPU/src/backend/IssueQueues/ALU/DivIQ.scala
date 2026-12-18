@@ -125,7 +125,7 @@ class DivIQ(implicit p: Parameters) extends Module {
   freeIdBuffer.io.flush := io.flush
   freeIdBuffer.io.stalls := io.stalls
 
-  val canEnq = freeIdBuffer.io.deqReady
+  val canEnq = freeIdBuffer.io.deqReady && !io.flush
   // Skid buffers for each bank
   class BufferItem extends Bundle with HasValid {
     val uOp = new uOp
@@ -134,7 +134,7 @@ class DivIQ(implicit p: Parameters) extends Module {
   }
 
   val skidBuffers = Seq.fill(p(DIV_NUM))(
-    Module(new MultiPortQueueNW1R(p(FETCH_WIDTH) * 2, p(FETCH_WIDTH) / p(DIV_NUM), "DivIQSkidBuffer", new BufferItem))
+    Module(new MultiPortQueueNW1R(p(FETCH_WIDTH) * 2, p(FETCH_WIDTH), "DivIQSkidBuffer", new BufferItem))
   )
 
   // -------------------------
@@ -160,40 +160,51 @@ class DivIQ(implicit p: Parameters) extends Module {
     Seq.fill(p(DIV_NUM))(0.U(ptrWidth.W))
   ))
 
+  // to do, need to do as ALUIQ
   for (b <- 0 until p(DIV_NUM)) {
-    // Determine hits for this bank
     val bankHits = VecInit((0 until p(FETCH_WIDTH)).map { i =>
-      (allocResps(i)(bankBits-1,0) === b.U) && io.alu_uops(i).valid
+      (allocResps(i)(bankBits - 1, 0) === b.U) && io.alu_uops(i).valid
     })
-
     val bankHitIndex = PriorityEncoder(bankHits)
-    val hasBankHit = bankHits.asUInt.orR
+    val hasBankHit   = bankHits.asUInt.orR
 
     val useCurrent = Wire(Bool())
     useCurrent := hasBankHit && !skidBuffers(b).io.deqReady
 
-    // Enqueue to skid buffer
-    for (i <- 0 until p(FETCH_WIDTH) / p(DIV_NUM)) {
+    // count from bankHitIndex + 1, enq to skidBuffer
+    val prefixSums = WireInit(VecInit(
+      Seq.fill(p(FETCH_WIDTH))(0.U(log2Ceil(p(FETCH_WIDTH)).W))
+    ))
+
+    prefixSums(0) := 0.U
+    for(i <- 1 until p(FETCH_WIDTH)) {
+      prefixSums(i) := prefixSums(i-1) + ((bankHits(i-1) && ((i-1).U > bankHitIndex)) && hasBankHit).asUInt
+    }
+
+    for (i <- 0 until p(FETCH_WIDTH)) {
+      skidBuffers(b).io.enqValid(i) := false.B
+      skidBuffers(b).io.enq(i) := 0.U.asTypeOf(new BufferItem)
+    }
+    
+    for (i <- 0 until p(FETCH_WIDTH)) {
       val bufferItem = WireInit(0.U.asTypeOf(new BufferItem))
-      val hitMask = VecInit((0 until p(FETCH_WIDTH)).map { j =>
-        (bankHits(j)) && ((i.U) === 0.U)  // simple mapping for 2-depth skid buffer
-      })
-      val hasHit = hitMask.asUInt.orR
-      bufferItem.uOp := io.alu_uops(bankHitIndex)
-      bufferItem.loc := allocResps(bankHitIndex)
-      bufferItem.valid := hasHit
-      skidBuffers(b).io.enq(i) := bufferItem
-      skidBuffers(b).io.enqValid(i) := bufferItem.valid
+
+      bufferItem.uOp   := io.alu_uops(i)
+      bufferItem.loc   := allocResps(i)
+      bufferItem.valid := io.alu_uops(i).valid && bankHits(i) && (i.U > bankHitIndex) && hasBankHit
+
+      skidBuffers(b).io.enq(prefixSums(i)) := bufferItem
+      skidBuffers(b).io.enqValid(prefixSums(i)) := bufferItem.valid
     }
 
     skidBuffers(b).io.deqValid := true.B
-    skidBuffers(b).io.flush := io.flush
+    skidBuffers(b).io.flush    := io.flush
 
     enqUops(b) := Mux(useCurrent, io.alu_uops(bankHitIndex),
                       Mux(skidBuffers(b).io.deqReady, skidBuffers(b).io.deq.uOp,
                           0.U.asTypeOf(new uOp)))
     enqLocs(b) := Mux(useCurrent, allocResps(bankHitIndex),
-                       Mux(skidBuffers(b).io.deqReady, skidBuffers(b).io.deq.loc, 0.U))
+                      Mux(skidBuffers(b).io.deqReady, skidBuffers(b).io.deq.loc, 0.U))
   }
 
   io.issue0_stall := !freeIdBuffer.io.deqReady
@@ -258,11 +269,21 @@ class DivIQ(implicit p: Parameters) extends Module {
     // -------------------------
     // Select logic using ageMats bit vector
     // -------------------------
+    val readyVec = WireInit(VecInit(
+      Seq.fill(perBankSize)(false.B)
+    ))
     for (i <- 0 until perBankSize) {
       val ready = !((entryRam(b)(i).HasRs1 && !entryRam(b)(i).rdy1) ||
-                    (entryRam(b)(i).HasRs2 && !entryRam(b)(i).rdy2))
-      val olderReady = (ageMats(b)(i) & VecInit(entryRam(b).map(_.valid)).asUInt).orR
-      canIssueVec(i) := ready && !olderReady
+                    (entryRam(b)(i).HasRs2 && !entryRam(b)(i).rdy2)) && 
+                    entryRam(b)(i).valid
+      readyVec(i) := ready
+    }
+
+    for(i <- 0 until perBankSize) {
+      // exist older ready entries
+      val olderReady = (ageMats(b)(i) & readyVec.asUInt).orR
+      dontTouch(olderReady)
+      canIssueVec(i) := readyVec(i) && !olderReady
     }
 
     io.aluiq_o(b) := Mux(issueEnable, entryRam(b)(issueIdx), 0.U.asTypeOf(new ALUIQEntry))
@@ -304,24 +325,17 @@ class DivIQ(implicit p: Parameters) extends Module {
       }
     }
     .otherwise {
-      // has enq, set ageMats(b)(enqIdx) := all valid entries mask, set ageMats(b)(other)(enqIdx) = false.B
-      // has deq, set ageMats(b)(deqIdx) := 0, all entries are younger than deqIdx, set ageMats(b)(other)(deqIdx) = false.B
+      val enqMask   = Mux(hasEnq, UIntToOH(enqIdx, perBankSize), 0.U(perBankSize.W))
+      val deqMask   = Mux(hasDeq, UIntToOH(deqIdx, perBankSize), 0.U(perBankSize.W))
+      val validMask = VecInit((0 until perBankSize).map(x => entryRam(b)(x).valid)).asUInt
+
       for(j <- 0 until perBankSize) {
-        // hasEnq && j == enqIdx, hasEnq && j != enqIdx
-        // hasDeq && j == deqIdx, hasDeq && j != deqIdx
-        val mask = Cat(
-          hasEnq && j.U === enqIdx, 
-          hasEnq && j.U =/= enqIdx,
-          hasDeq && j.U === deqIdx,
-          hasDeq && j.U =/= deqIdx
-        )
-        when(mask.orR) {
-          ageMats(b)(j) := Mux1H(Seq(
-            mask(0) -> (VecInit((0 until perBankSize).map(x => entryRam(b)(x).valid)).asUInt),
-            mask(1) -> (ageMats(b)(j) & ~(UIntToOH(enqIdx).asUInt)),
-            mask(2) -> 0.U(perBankSize.W),
-            mask(3) -> (ageMats(b)(j) & ~(UIntToOH(deqIdx).asUInt))
-          ))
+        when(hasEnq && (j.U === enqIdx)) {
+          // 新 entry: 所有 current valid、非自己、非 deq 位置都是 older
+          ageMats(b)(j) := validMask & ~enqMask & ~deqMask
+        } .otherwise {
+          // 其他 entry: 清除 enqIdx 和 deqIdx 位
+          ageMats(b)(j) := ageMats(b)(j) & ~enqMask & ~deqMask
         }
       }
     }

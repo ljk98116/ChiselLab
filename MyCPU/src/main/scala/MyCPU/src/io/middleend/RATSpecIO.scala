@@ -14,6 +14,7 @@ class RATSpecReadReq(implicit p: Parameters) extends Bundle with HasValid {
 class RATSpecReadResp(implicit p: Parameters) extends Bundle with HasValid {
     val preg = UInt(p(PREG_WIDTH).W)
     val valid = Bool()
+    val HasOldPd = Bool()
 }
 
 class RATSpecWriteReq(implicit p: Parameters) extends Bundle with HasValid {

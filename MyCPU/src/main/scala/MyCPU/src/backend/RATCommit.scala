@@ -27,5 +27,5 @@ class RATCommit(implicit p: Parameters) extends Module {
   }
 
   io.commit_refill_write_back.bits := RATCommitTable
-  io.commit_refill_write_back.valid := io.flush
+  io.commit_refill_write_back.valid := RegNext(io.flush) // wait for insts write back after triggered flush 
 }

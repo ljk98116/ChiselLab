@@ -31,13 +31,16 @@ class RATSpec(implicit p: Parameters) extends Module {
     for(i <- 0 until p(FETCH_WIDTH)) {
         // default value, may be overwritten by write req
         io.rs1_rat_read_resp(i).preg := RATSpecTable(io.rs1_rat_read_req(i).areg).preg
-        io.rs1_rat_read_resp(i).valid := RATSpecTable(io.rs1_rat_read_req(i).areg).valid && io.rs1_rat_read_req(i).valid
+        io.rs1_rat_read_resp(i).valid := io.rs1_rat_read_req(i).valid
+        io.rs1_rat_read_resp(i).HasOldPd := RATSpecTable(io.rs1_rat_read_req(i).areg).valid
 
         io.rs2_rat_read_resp(i).preg := RATSpecTable(io.rs2_rat_read_req(i).areg).preg
-        io.rs2_rat_read_resp(i).valid := RATSpecTable(io.rs2_rat_read_req(i).areg).valid && io.rs2_rat_read_req(i).valid
+        io.rs2_rat_read_resp(i).valid := io.rs2_rat_read_req(i).valid
+        io.rs2_rat_read_resp(i).HasOldPd := RATSpecTable(io.rs2_rat_read_req(i).areg).valid
 
         io.rd_rat_read_resp(i).preg := RATSpecTable(io.rd_rat_read_req(i).areg).preg
-        io.rd_rat_read_resp(i).valid := RATSpecTable(io.rd_rat_read_req(i).areg).valid && io.rd_rat_read_req(i).valid
+        io.rd_rat_read_resp(i).valid := io.rd_rat_read_req(i).valid
+        io.rd_rat_read_resp(i).HasOldPd := RATSpecTable(io.rd_rat_read_req(i).areg).valid
 
         when(io.rd_rat_write_req(i).valid) {
             RATSpecTable(io.rd_rat_write_req(i).areg).preg := io.rd_rat_write_req(i).preg

@@ -9,7 +9,7 @@ import org.chipsalliance.cde.config._
 
 // judge head item's mshr rdy and judge use mshr cacheline or origin insts
 class InstBuffer(implicit p: Parameters) extends Module {
-    val size = p(L1CacheLineLength) / p(FETCH_WIDTH)
+    val size = p(L1CacheLineLength) * p(FETCH_WIDTH)
     val io = IO(new Bundle {
         val flush = Input(Bool())
         val stall = Input(Bool())

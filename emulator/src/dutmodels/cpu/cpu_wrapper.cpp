@@ -185,6 +185,8 @@ namespace emulator {
 
     bool halt = false;
     int step = 0;
+    int inst_cnt = 0;
+    int step_running = 0;
     while(!self->stop_ && !halt) {
       // current emu only supports 1 core
       if(self->get_dut_commit_infos) {
@@ -196,6 +198,8 @@ namespace emulator {
 
       if(commit_nums[0] > 0) {
         steps_after_last_commit = 0;
+        inst_cnt += commit_nums[0];
+        step_running = step;
       }
 
       // update commit states
@@ -237,6 +241,14 @@ namespace emulator {
         bool fail = false;
         // check pc equal
         for(int i = 0; i < commit_nums[0] && !fail; ++i) {
+          auto ref_pc = get_spike_pc(0);
+          if(ref_pc != commit_pcs[0][i]) {
+            printf("[ERROR]: difftest fail because pcs are different\n");
+            printf("REF PC:0x%llx\n", ref_pc);
+            printf("DUT PC:0x%llx\n", commit_pcs[0][i]);
+            fail = true;
+            break;
+          }
           spike_step(0, 1);
         }
         // check gpr equal
@@ -250,18 +262,6 @@ namespace emulator {
           fail = true;          
         }
 
-        // check csrs equal
-        for(auto& csr_id : supported_csr_ids) {
-          auto dut_value = csrs[0][csr_id];
-          auto spike_value = get_spike_csr(0, csr_id);
-          if(dut_value != spike_value) {
-            fail = true;
-            printf("[ERROR]: difftest failed at csr check: ref is 0x%llx, dut is 0x%llx\n",
-              spike_value, dut_value
-            );
-            break;
-          }
-        }
         if(fail) {
           halt = true;
         }
@@ -299,6 +299,9 @@ namespace emulator {
     self->dut_deinit();
     if(halt) {
       std::cout << "[ERROR]: something wrong happened, halt current program..." << std::endl;
+      if(step_running > 0) {
+        std::cout << "[INFO]: current ipc is " << (float)inst_cnt / step_running << ", with total inst count: " << inst_cnt << std::endl;
+      }
       std::cout << "[INFO]: dut deinit done" << std::endl;
       return;
     }

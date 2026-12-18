@@ -46,6 +46,18 @@ object OpcodeVal {
 
     val FENCEI = "b0001111".U
     val MULW = "b0111011".U
+
+    /* RV64I */
+    val ADDIW = "b0011011".U
+    val SLLIW = ADDIW
+    val SRLIW = ADDIW
+    val SRAIW = ADDIW
+
+    val ADDW = "b0111011".U
+    val SUBW = ADDW
+    val SLLW = ADDW
+    val SRLW = ADDW
+    val SRAW = ADDW
 }
 
 object Funct3Val {

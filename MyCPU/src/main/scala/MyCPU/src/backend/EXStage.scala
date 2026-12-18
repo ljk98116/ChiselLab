@@ -55,7 +55,6 @@ class EXStage(implicit p: Parameters) extends Module {
     val ldus = Seq.fill(p(LDU_NUM))(Module(new LDU))
     val stus = Seq.fill(p(STU_NUM))(Module(new STU))
     val sys_exus = Seq.fill(p(SYS_ALU_NUM))(Module(new SYSEXU))
-    val csr_regfile = Module(new CSRRegfile)
 
     val alu_items = VecInit((0 until p(ALU_NUM)).map(i => 
         PipeReg(io.alu_items(i), io.alu_stalls(i), io.flush)     
@@ -109,11 +108,6 @@ class EXStage(implicit p: Parameters) extends Module {
         sys_exus(b).io.flush := io.flush
         sys_exus(b).io.stall_from_backpipe := io.sys_stalls(b)
         sys_exus(b).io.sys_item := sys_items(b)
-
-        csr_regfile.io.csr_read_reqs(b) := sys_exus(b).io.csr_read_req
-        csr_regfile.io.csr_write_reqs(b) := sys_exus(b).io.csr_write_req
-
-        sys_exus(b).io.csr_read_resp := csr_regfile.io.csr_read_resps(b)
 
         io.sysResult(b) := sys_exus(b).io.result
     }

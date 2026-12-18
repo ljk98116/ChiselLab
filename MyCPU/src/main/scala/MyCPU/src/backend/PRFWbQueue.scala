@@ -272,5 +272,4 @@ class PRFWbQueue(implicit p: Parameters) extends Module {
         io.rem_stalls(q) := !rem_wait_queues(q).io.canEnq        
     }
     
-
 }

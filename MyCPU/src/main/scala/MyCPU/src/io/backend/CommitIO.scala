@@ -32,6 +32,7 @@ class ROBExceptionUpdateInfo(implicit p: Parameters) extends Bundle {
     val valid = Bool()
     val robLoc = UInt(p(ROBID_WIDTH).W)
     // to do, add exception type
+    val exceptionType = UInt(p(EXCEPTION_WIDTH).W)
 }
 
 class ROBResultUpdateInfo(implicit p: Parameters) extends Bundle {

@@ -25,6 +25,7 @@ class MiddleEnd(implicit p: Parameters) extends Module {
 
         // commit stage io
         val commit_redirect = Flipped(DecoupledIO(new CommitUpdateInfo))
+        val commit2_has_checkpoint = Input(Bool())
         val stall_from_backpipe = Input(Bool())
         val commit_refill_write_back = Flipped(DecoupledIO(Vec((1 << p(AREG_WIDTH)), new RATCommitEntry)))
         val commit_regid_write_back = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq)))
@@ -33,8 +34,6 @@ class MiddleEnd(implicit p: Parameters) extends Module {
         val freeRegIdBufferResp = Output(Vec(p(FETCH_WIDTH), new FreeRegIdBufferReadResp))
         // to prf or others
         val checkPointInfo = Output(new CheckPointInfo)
-        // prf io
-        val busyTables = Input(Vec(p(FETCH_WIDTH), UInt((1 << p(PREG_WIDTH)).W)))
         // to front end
         val if5_stall = Output(Bool())
         val rename1_stall = Output(Bool())
@@ -160,16 +159,15 @@ class MiddleEnd(implicit p: Parameters) extends Module {
 
     dispatch.io.inorder_locs := io.inorder_locs
 
-    checkPointQueue.io.flush := flush
+    checkPointQueue.io.commit_redirect := io.commit_redirect.bits
     checkPointQueue.io.enq := freeRegIdBuffer.io.currentHeads
+    checkPointQueue.io.commit2_has_checkpoint := io.commit2_has_checkpoint
 
     freeRegIdBuffer.io.checkpointInfo := checkPointQueue.io.deq
     
     freeRegIdBuffer.io.writeReq.bits := io.commit_regid_write_back.bits
     freeRegIdBuffer.io.writeReq.valid := io.commit_regid_write_back.valid
     io.commit_regid_write_back.ready := freeRegIdBuffer.io.writeReq.ready
-
-    freeRegIdBuffer.io.busyTables := io.busyTables
 
     mdp.io.loadRAWHarvardInfo <> io.loadRAWHarvard
     mdp.io.flush := flush

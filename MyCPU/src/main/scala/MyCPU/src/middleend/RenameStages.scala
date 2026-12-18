@@ -115,7 +115,11 @@ class RenameStages(implicit p: Parameters) extends Module {
         io.rename1_pcs(i) := rename1_decodeRes(i).pc
         io.rename1_robIds(i) := io.robFreeIdAllocResp(i).robId
 
-        io.robFreeIdAllocReq(i).valid := rename1_decodeRes(i).valid
+        io.robFreeIdAllocReq(i).valid := 
+            rename1_decodeRes(i).valid && 
+            !io.stall_from_backpipe && 
+            !io.rename2_stall && 
+            !io.flush
     }
 
     /// rename2 judge raw hazard with rename1 result, and generate rename2 result
@@ -133,13 +137,16 @@ class RenameStages(implicit p: Parameters) extends Module {
     val rename2_rob_ids = PipeReg(io.robFreeIdAllocResp, io.stall_from_backpipe || io.rename2_stall, io.flush)
 
     for(i <- 0 until p(FETCH_WIDTH)) {
-        io.rs1_rat_read_req(i).valid := rename2_decodeRes(i).valid && rename2_decodeRes(i).HasRs1 && !rename2_rs1_has_raw(i)
+        io.rs1_rat_read_req(i).valid := 
+            rename2_decodeRes(i).valid && rename2_decodeRes(i).HasRs1 && !rename2_rs1_has_raw(i)
         io.rs1_rat_read_req(i).areg := rename2_decodeRes(i).rs1
 
-        io.rs2_rat_read_req(i).valid := rename2_decodeRes(i).valid && rename2_decodeRes(i).HasRs2 && !rename2_rs2_has_raw(i)
+        io.rs2_rat_read_req(i).valid := 
+            rename2_decodeRes(i).valid && rename2_decodeRes(i).HasRs2 && !rename2_rs2_has_raw(i)
         io.rs2_rat_read_req(i).areg := rename2_decodeRes(i).rs2
 
-        io.rd_rat_read_req(i).valid := rename2_decodeRes(i).valid && rename2_decodeRes(i).HasRd && !rename2_has_waw_before(i)
+        io.rd_rat_read_req(i).valid := 
+            rename2_decodeRes(i).valid && rename2_decodeRes(i).HasRd && !rename2_has_waw_before(i)
         io.rd_rat_read_req(i).areg := rename2_decodeRes(i).rd
 
         io.rd_rat_write_req(i).valid := 
@@ -149,7 +156,8 @@ class RenameStages(implicit p: Parameters) extends Module {
         io.rd_rat_write_req(i).areg := rename2_decodeRes(i).rd
         io.rd_rat_write_req(i).preg := io.freeRegBufferReadResp(i).preg
 
-        io.freeRegBufferReadReq(i).valid := rename2_decodeRes(i).HasRd
+        io.freeRegBufferReadReq(i).valid := 
+            rename2_decodeRes(i).HasRd && !io.rename2_stall && !io.stall_from_backpipe && !io.flush
         io.freeRegBufferReadReq(i).is_checkPoint := 
             rename2_decodeRes(i).opcode === OpcodeVal.BEQ ||
             rename2_decodeRes(i).opcode === OpcodeVal.LB ||
@@ -158,53 +166,63 @@ class RenameStages(implicit p: Parameters) extends Module {
             rename2_decodeRes(i).opcode === OpcodeVal.JAL
     }
 
-
+    val rename2Res = WireInit(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new uOp))
+    ))
     // generate rename2 result
     for(i <- 0 until p(FETCH_WIDTH)) {
-        io.renameRes(i).valid := rename2_decodeRes(i).valid
-        io.renameRes(i).pc := rename2_decodeRes(i).pc
-        io.renameRes(i).imm := rename2_decodeRes(i).imm
-        io.renameRes(i).opcode := rename2_decodeRes(i).opcode
-        io.renameRes(i).funct3 := rename2_decodeRes(i).funct3
-        io.renameRes(i).funct7 := rename2_decodeRes(i).funct7
-        io.renameRes(i).lat := rename2_decodeRes(i).lat
-        io.renameRes(i).HasRs1 := rename2_decodeRes(i).HasRs1
-        io.renameRes(i).HasRs2 := rename2_decodeRes(i).HasRs2
-        io.renameRes(i).HasRd := rename2_decodeRes(i).HasRd
-        io.renameRes(i).rs1 := rename2_decodeRes(i).rs1
-        io.renameRes(i).rs2 := rename2_decodeRes(i).rs2
-        io.renameRes(i).rd := rename2_decodeRes(i).rd
-        io.renameRes(i).pd := io.freeRegBufferReadResp(i).preg
-        io.renameRes(i).old_pd := Mux(
+        rename2Res(i).valid := rename2_decodeRes(i).valid
+        rename2Res(i).pc := rename2_decodeRes(i).pc
+        rename2Res(i).imm := rename2_decodeRes(i).imm
+        rename2Res(i).opcode := rename2_decodeRes(i).opcode
+        rename2Res(i).funct3 := rename2_decodeRes(i).funct3
+        rename2Res(i).funct7 := rename2_decodeRes(i).funct7
+        rename2Res(i).lat := rename2_decodeRes(i).lat
+        rename2Res(i).HasRs1 := rename2_decodeRes(i).HasRs1
+        rename2Res(i).HasRs2 := rename2_decodeRes(i).HasRs2
+        rename2Res(i).HasRd := rename2_decodeRes(i).HasRd
+        rename2Res(i).rs1 := rename2_decodeRes(i).rs1
+        rename2Res(i).rs2 := rename2_decodeRes(i).rs2
+        rename2Res(i).rd := rename2_decodeRes(i).rd
+        rename2Res(i).pd := io.freeRegBufferReadResp(i).preg
+        rename2Res(i).old_pd := Mux(
             rename2_has_waw_before(i), 
             io.freeRegBufferReadResp(rename2_waw_before_idx(i)).preg, 
             io.rd_rat_read_resp(i).preg
         )
-        io.renameRes(i).ps1 := Mux(
+        rename2Res(i).HasOldPd := Mux(
+            rename2_has_waw_before(i), 
+            io.freeRegBufferReadResp(rename2_waw_before_idx(i)).valid, 
+            io.rd_rat_read_resp(i).HasOldPd
+        )
+        rename2Res(i).ps1 := Mux(
             rename2_rs1_has_raw(i), 
             io.freeRegBufferReadResp(rename2_rs1_raw_idx(i)).preg, 
             io.rs1_rat_read_resp(i).preg
         )
-        io.renameRes(i).ps2 := Mux(
+        rename2Res(i).ps2 := Mux(
             rename2_rs2_has_raw(i), 
             io.freeRegBufferReadResp(rename2_rs2_raw_idx(i)).preg, 
             io.rs2_rat_read_resp(i).preg
         )
-        io.renameRes(i).branchPredInfo := rename2_br_pred_info_vec(i)
-        io.renameRes(i).rob_id := rename2_rob_ids(i).robId
-        io.renameRes(i).rob_loc := 0.U // not inited yet
-        io.renameRes(i).FTQId := rename2_decodeRes(i).FTQId
+        rename2Res(i).branchPredInfo := rename2_br_pred_info_vec(i)
+        rename2Res(i).rob_id := rename2_rob_ids(i).robId
+        rename2Res(i).rob_loc := 0.U // not inited yet
+        rename2Res(i).FTQId := rename2_decodeRes(i).FTQId
 
         for(s <- 0 until p(SLOT_NUM)) {
-            io.renameRes(i).blockStIds(s) := 0.U
-            io.renameRes(i).LDSpecExec(s) := false.B
+            rename2Res(i).blockStIds(s) := 0.U
+            rename2Res(i).LDSpecExec(s) := false.B
         }
     }
 
     // hasRd should be equal to freeregIdResp Valid <=> freeRegIdBuffer can not provide enough preg for rename
     // robid valid should be equal to insts Valid <=> ROBIdBuffer can not provide enough id for insts
-    io.rename2_stall := 
-        (VecInit(rename2_decodeRes.map(_.HasRd)).asUInt =/= VecInit(io.freeRegBufferReadResp.map(_.valid)).asUInt) || 
-        !io.deqReady ||
-        (VecInit(rename1_decodeRes.map(_.valid)).asUInt =/= VecInit(io.robFreeIdAllocResp.map(_.valid)).asUInt)
+    io.rename2_stall := !io.deqReady
+
+    io.renameRes := Mux(
+        io.rename2_stall, 
+        VecInit((0 until p(FETCH_WIDTH)).map(i => 0.U.asTypeOf(new uOp))),
+        rename2Res
+    )
 }

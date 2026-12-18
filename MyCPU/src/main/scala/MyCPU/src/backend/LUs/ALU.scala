@@ -59,6 +59,13 @@ class ALU(implicit p: Parameters) extends Module {
         (io.alu_item.branchPredInfo.taken ^ brJump) ||
         (brTarget =/= io.alu_item.branchPredInfo.target)
     
+    io.result.exceptionType := Mux(
+        (io.alu_item.branchPredInfo.taken ^ brJump) ||
+        (brTarget =/= io.alu_item.branchPredInfo.target),
+        CAUSE_EXCEPTION_VAL.BranchPredErr(p(EXCEPTION_WIDTH) - 1, 0),
+        CAUSE_EXCEPTION_VAL.Normal(p(EXCEPTION_WIDTH) - 1, 0)        
+    )
+
     io.result.branchPredInfo.target := Mux(
         io.branch_input.valid || io.branch_input.is_jal, 
         brTarget, 

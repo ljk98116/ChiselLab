@@ -58,16 +58,26 @@ class DecodeStage(implicit p: Parameters) extends Module {
             // printf("pc: %x inst: %x opcode: %b rs1: %d rs2: %d rd: %d\n", pc_vec(i), insts(i), decodeRes(i).opcode, decodeRes(i).rs1, decodeRes(i).rs2, decodeRes(i).rd)
 
             switch(insts(i)(6, 0)) {
-                is(OpcodeVal.R) {
+                is(
+                    OpcodeVal.R, 
+                    OpcodeVal.ADDW
+                ) {
                     decodeRes(i).HasRs1 := true.B
                     decodeRes(i).HasRs2 := true.B
                     decodeRes(i).HasRd := true.B
                 }
-                is(OpcodeVal.LB, OpcodeVal.ADDI, OpcodeVal.JALR, OpcodeVal.FENCEI) {
+                is(
+                    OpcodeVal.LB, 
+                    OpcodeVal.ADDI, 
+                    OpcodeVal.JALR, 
+                    OpcodeVal.FENCEI,
+                    OpcodeVal.ADDIW
+                ) {
                     decodeRes(i).HasRs1 := true.B
                     decodeRes(i).HasRd := true.B
                     decodeRes(i).imm := Cat(Fill(20, insts(i)(31)), insts(i)(31, 20))                    
                 }
+
                 is(OpcodeVal.SB) {
                     decodeRes(i).HasRs1 := true.B
                     decodeRes(i).HasRs2 := true.B
@@ -75,6 +85,7 @@ class DecodeStage(implicit p: Parameters) extends Module {
                         Fill(20, insts(i)(31)), insts(i)(31, 25), insts(i)(11, 7)
                     )                    
                 }
+
                 is(OpcodeVal.BEQ) {
                     decodeRes(i).HasRs1 := true.B
                     decodeRes(i).HasRs2 := true.B 
@@ -84,10 +95,14 @@ class DecodeStage(implicit p: Parameters) extends Module {
                         insts(i)(11, 8), false.B
                     )
                 }
-                is(OpcodeVal.LUI, OpcodeVal.AUIPC) {
+
+                is(
+                    OpcodeVal.LUI, OpcodeVal.AUIPC
+                ) {
                     decodeRes(i).HasRd := true.B
                     decodeRes(i).imm := Cat(insts(i)(31, 12), 0.U(12.W))
                 }
+
                 is(OpcodeVal.JAL) {
                     decodeRes(i).HasRd := true.B
                     decodeRes(i).imm := Cat(

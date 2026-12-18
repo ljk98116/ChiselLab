@@ -68,41 +68,46 @@ class AXI4Sram (
     io.axi4_slave.b.bits.resp := 0.U
 
     // AR
-    io.axi4_slave.ar.ready := true.B
+    io.axi4_slave.ar.ready := io.axi4_slave.ar.valid
 
     when(io.axi4_slave.ar.fire) {
-        readAddr := io.axi4_slave.ar.bits.addr
         readLen  := io.axi4_slave.ar.bits.len
-        readCnt  := 0.U
         readId   := io.axi4_slave.ar.bits.id
     }
 
     // R
-    mem.io.raddr := readAddr
+    mem.io.raddr := Mux(io.axi4_slave.ar.fire, io.axi4_slave.ar.bits.addr, readAddr)
 
     val rdata = mem.io.rdata
     
-    io.axi4_slave.r.valid := true.B
+    // ar fire or r ready, then r valid
+    io.axi4_slave.r.valid := io.axi4_slave.r.ready
 
     io.axi4_slave.r.bits.id := readId
     io.axi4_slave.r.bits.data := rdata
     io.axi4_slave.r.bits.resp := 0.U
-    io.axi4_slave.r.bits.last := readCnt === readLen
+    io.axi4_slave.r.bits.last := (readCnt === readLen) && readCnt > 0.U
 
-    val en = RegInit(false.B)
-    when(io.axi4_slave.ar.fire || io.axi4_slave.w.fire) {
+    // control read/write start
+    val en = WireInit(false.B)
+    // master ar fire or slave w fire or master r ready
+    when(io.axi4_slave.ar.fire || io.axi4_slave.w.fire || io.axi4_slave.r.fire) {
         en := true.B
-    }.elsewhen(
-        (io.axi4_slave.r.fire && io.axi4_slave.r.bits.last) ||
-        (io.axi4_slave.b.fire)
-    ) {
+    }.otherwise {
         en := false.B
     }
 
     mem.io.en := en
 
-    when(io.axi4_slave.r.fire) {
+    when(io.axi4_slave.ar.fire) {
+        readAddr := io.axi4_slave.ar.bits.addr + beatBytes
+        readCnt  := 0.U
+    }
+    .elsewhen(io.axi4_slave.r.fire && readCnt =/= readLen) {
         readAddr := readAddr + beatBytes
         readCnt := readCnt + 1.U
+    }.otherwise {
+        readAddr := 0.U
+        readCnt := 0.U
     }                
 }

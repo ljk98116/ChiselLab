@@ -37,32 +37,32 @@ class AXI4Crossbar(masterNum: Int, slaveNum: Int)(implicit p: Parameters) extend
   for (m <- 0 until masterNum) {
     val rrCnt = RegInit(0.U(sptrWidth.W))
 
-    val slaveValidMask = VecInit((0 until slaveNum).map { s =>
+    val slaveValidMask = Cat((0 until slaveNum).map { s =>
       io.slave_axi4s(s).ar.valid || io.slave_axi4s(s).r.ready ||
       io.slave_axi4s(s).aw.valid || io.slave_axi4s(s).w.valid ||
       io.slave_axi4s(s).b.ready
-    }).asUInt
+    }.reverse)
 
-    val selMask = slaveValidMask >> rrCnt
-    val selHit  = selMask.orR
+    val hasSel = slaveValidMask.orR
+    val hasHighSel = (slaveValidMask >> (rrCnt + 1.U)).orR
     // 关键：截断到 sptrWidth 位，既消除 W004，又让索引回绕正确
-    val selId   = (PriorityEncoder(selMask) +& rrCnt)(sptrWidth - 1, 0)
+    val selId   = (PriorityEncoder(slaveValidMask >> rrCnt) +& rrCnt)(sptrWidth - 1, 0)
 
     // 前向：slave → master（逐信号 Mux）
-    io.master_axi4s(m).aw.valid := Mux(selHit, io.slave_axi4s(selId).aw.valid, false.B)
-    io.master_axi4s(m).aw.bits  := Mux(selHit, io.slave_axi4s(selId).aw.bits,
+    io.master_axi4s(m).aw.valid := Mux(hasSel, io.slave_axi4s(selId).aw.valid, false.B)
+    io.master_axi4s(m).aw.bits  := Mux(hasSel, io.slave_axi4s(selId).aw.bits,
                                       0.U.asTypeOf(new AXI4Aw(addrWidth, idWidth)))
-    io.master_axi4s(m).w.valid  := Mux(selHit, io.slave_axi4s(selId).w.valid, false.B)
-    io.master_axi4s(m).w.bits   := Mux(selHit, io.slave_axi4s(selId).w.bits,
+    io.master_axi4s(m).w.valid  := Mux(hasSel, io.slave_axi4s(selId).w.valid, false.B)
+    io.master_axi4s(m).w.bits   := Mux(hasSel, io.slave_axi4s(selId).w.bits,
                                       0.U.asTypeOf(new AXI4W(dataWidth)))
-    io.master_axi4s(m).b.ready  := Mux(selHit, io.slave_axi4s(selId).b.ready, false.B)
-    io.master_axi4s(m).ar.valid := Mux(selHit, io.slave_axi4s(selId).ar.valid, false.B)
-    io.master_axi4s(m).ar.bits  := Mux(selHit, io.slave_axi4s(selId).ar.bits,
+    io.master_axi4s(m).b.ready  := Mux(hasSel, io.slave_axi4s(selId).b.ready, false.B)
+    io.master_axi4s(m).ar.valid := Mux(hasSel, io.slave_axi4s(selId).ar.valid, false.B)
+    io.master_axi4s(m).ar.bits  := Mux(hasSel, io.slave_axi4s(selId).ar.bits,
                                       0.U.asTypeOf(new AXI4Ar(addrWidth, idWidth)))
-    io.master_axi4s(m).r.ready  := Mux(selHit, io.slave_axi4s(selId).r.ready, false.B)
+    io.master_axi4s(m).r.ready  := Mux(hasSel, io.slave_axi4s(selId).r.ready, false.B)
 
     // 后向：master → slave（动态索引送到被选中的 slave）
-    when (selHit) {
+    when (hasSel) {
       io.slave_axi4s(selId).aw.ready := io.master_axi4s(m).aw.ready
       io.slave_axi4s(selId).w.ready  := io.master_axi4s(m).w.ready
       io.slave_axi4s(selId).b.valid  := io.master_axi4s(m).b.valid
@@ -76,6 +76,6 @@ class AXI4Crossbar(masterNum: Int, slaveNum: Int)(implicit p: Parameters) extend
               io.master_axi4s(m).b.fire  || io.master_axi4s(m).ar.fire ||
               io.master_axi4s(m).r.fire
 
-    rrCnt := Mux(selHit, (rrCnt +& fire.asUInt)(sptrWidth - 1, 0), 0.U)
+    rrCnt := Mux(hasHighSel, (rrCnt +& fire.asUInt)(sptrWidth - 1, 0), 0.U)
   }
 }

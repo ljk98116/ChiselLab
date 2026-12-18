@@ -30,11 +30,11 @@ case class csr_write_api_impl(
 class CSRWriteAPI(implicit p: Parameters) extends Module {
   val io = IO(new Bundle {
     val en = Input(Bool())
-    val csr_id = Input(UInt(p(CSR_ID_WIDTH).W))
+    val csr_id = Input(UInt(p(CSRID_WIDTH).W))
     val csr_value = Input(UInt(p(DATA_WIDTH).W))
   })
 
-  val impl = Module(new csr_write_api_impl(p(CSR_ID_WIDTH)))
+  val impl = Module(new csr_write_api_impl(p(CSRID_WIDTH)))
   impl.io.clock := clock
   impl.io.reset := reset
   impl.io.en := io.en.asUInt

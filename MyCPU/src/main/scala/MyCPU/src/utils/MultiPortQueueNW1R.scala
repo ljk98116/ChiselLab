@@ -4,7 +4,6 @@ import chisel3._
 import chisel3.util._
 import MyCPU.io._
 
-// Mem Impl[LutRam]
 class MultiPortQueueNW1R[T <: Data](size: Int, nWritePorts: Int, name: String, gen: T) extends Module {
     val io = IO(new Bundle {
         val flush = Input(Bool())
@@ -15,29 +14,31 @@ class MultiPortQueueNW1R[T <: Data](size: Int, nWritePorts: Int, name: String, g
         val deqValid = Input(Bool())
         val deqReady = Output(Bool())
     })
-    
+
     val ptrWidth = log2Ceil(size)
     val bankBits = log2Ceil(nWritePorts)
     val perBankSize = size / nWritePorts
 
     val headPtr = RegInit(0.U(ptrWidth.W))
     val tailPtr = RegInit(0.U(ptrWidth.W))
+    // FIX Bug2: 用独立计数器, 区分 full vs empty
+    val count = RegInit(0.U((ptrWidth + 1).W))
 
     val writeCount = PopCount(io.enqValid)
 
     val headPtrBank = headPtr(bankBits - 1, 0)
     val headPtrRow = headPtr(ptrWidth - 1, bankBits)
 
-    val used = tailPtr - headPtr
-    val free = size.U - used
-
     val banks = Seq.tabulate(nWritePorts) {
-        b => Module(new LUTRAMImpl(perBankSize, gen, name + "_" + b.toString())) // to do, use a random string as name
+        b => Module(new LUTRAMImpl(perBankSize, gen, name + "_" + b.toString()))
     }
 
-    io.enqReady := used + writeCount <= size.U
-    io.deqReady := headPtr =/= tailPtr
-    
+    io.enqReady := (count + writeCount) <= size.U
+    io.deqReady := count =/= 0.U
+
+    val actualWriteCount = Mux(io.enqReady, writeCount, 0.U)
+    val actualDeq        = io.deqReady && io.deqValid
+
     for(b <- 0 until nWritePorts) {
         banks(b).io.wen := false.B
         banks(b).io.waddr := 0.U
@@ -54,7 +55,7 @@ class MultiPortQueueNW1R[T <: Data](size: Int, nWritePorts: Int, name: String, g
             when(b.U === wr_bank && io.enqReady && io.enqValid(i)) {
                 banks(b).io.wen := true.B
                 banks(b).io.waddr := wr_row
-                banks(b).io.wdata := io.enq(i).asUInt            
+                banks(b).io.wdata := io.enq(i).asUInt
             }
         }
     }
@@ -69,6 +70,8 @@ class MultiPortQueueNW1R[T <: Data](size: Int, nWritePorts: Int, name: String, g
 
     io.deq := Mux(io.deqValid, readVec(headPtrBank), 0.U.asTypeOf(gen))
 
-    headPtr := Mux(io.flush, 0.U, headPtr + (io.deqReady && io.deqValid))
-    tailPtr := Mux(io.flush, 0.U, tailPtr + writeCount)
+    // FIX Bug1: headPtr/tailPtr 前进都用 actual 值, 不再无条件加 writeCount
+    headPtr := Mux(io.flush, 0.U, headPtr + actualDeq.asUInt)
+    tailPtr := Mux(io.flush, 0.U, tailPtr + actualWriteCount)
+    count   := Mux(io.flush, 0.U, count - actualDeq.asUInt + actualWriteCount)
 }

@@ -34,6 +34,7 @@ class ALUResult(implicit p: Parameters) extends Bundle with HasValid {
     val hasPredErr = Bool()
     val flush_pc = UInt(p(ADDR_WIDTH).W)
     val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
+    val exceptionType = UInt(p(EXCEPTION_WIDTH).W)
 }
 
 class AGUResult(implicit p: Parameters) extends Bundle with HasValid {
@@ -66,7 +67,8 @@ class SysResult(implicit p: Parameters) extends Bundle with HasValid {
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
     val flush_pc = UInt(p(ADDR_WIDTH).W)
-    val hasPredErr = Bool() 
+    val hasPredErr = Bool() // used as exception flag here
+    val exceptionType = UInt(p(EXCEPTION_WIDTH).W)
     val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
 }
 
@@ -140,6 +142,7 @@ class IntegerUnitInputInfo(implicit p: Parameters) extends Bundle with HasValid 
     val is_lui = Bool()
     val is_auipc = Bool()
     val is_i_type = Bool()
+    val is_w_ext = Bool()
 }
 
 class BranchUnitInputInfo(implicit p: Parameters) extends Bundle with HasValid {

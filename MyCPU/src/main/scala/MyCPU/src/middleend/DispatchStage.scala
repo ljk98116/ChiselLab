@@ -103,8 +103,11 @@ class DispatchStage(implicit p: Parameters) extends Module {
         dispatch1_isStoreInstMask(i) := 
             dispatch1_renameRes(i).opcode === OpcodeVal.SB
 
+        // CSR write inst depend on the last written CSR inst
+        // but we can OoO issue
         dispatch1_isSYSInstMask(i) :=
-            dispatch1_renameRes(i).opcode === OpcodeVal.CSR
+            dispatch1_renameRes(i).opcode === OpcodeVal.CSR &&
+            dispatch1_renameRes(i).funct3 =/= 0.U
 
         dispatch1_isMultInstMask(i) := 
             dispatch1_renameRes(i).opcode === OpcodeVal.R &&
