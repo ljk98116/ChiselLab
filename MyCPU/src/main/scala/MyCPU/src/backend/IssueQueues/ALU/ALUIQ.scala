@@ -21,6 +21,7 @@ class ALUIQ(implicit p: Parameters) extends Module {
 
   val io = IO(new Bundle {
     val flush        = Input(Bool())
+    val rob_state    = Input(Bool())
     val stalls       = Input(Vec(p(ALU_NUM), Bool()))
     val alu_uops     = Input(Vec(p(FETCH_WIDTH), new uOp))
     val issue0_stall = Output(Bool())
@@ -48,7 +49,7 @@ class ALUIQ(implicit p: Parameters) extends Module {
   freeIdBuffer.io.stalls   := io.stalls
 
   // freeIdBuffer 本轮能否满足所有 allocReq
-  val canEnq = freeIdBuffer.io.deqReady && !io.flush
+  val canEnq = freeIdBuffer.io.deqReady && !io.flush && !io.rob_state
 
   // Skid buffers for each bank
   class BufferItem extends Bundle with HasValid {
@@ -166,7 +167,7 @@ class ALUIQ(implicit p: Parameters) extends Module {
       canIssueVec(i) := readyVec(i) && !olderReady
     }
     val issueIdx    = PriorityEncoder(canIssueVec)
-    val issueEnable = canIssueVec.asUInt.orR && !io.stalls(b)
+    val issueEnable = canIssueVec.asUInt.orR && !io.stalls(b) && !io.rob_state
     
     for (i <- 0 until perBankSize) {
       // 关键改动: 只有 canEnq 时才允许覆盖 entryRam 的有效内容,
@@ -175,7 +176,7 @@ class ALUIQ(implicit p: Parameters) extends Module {
       when((i.U === issueIdx && canIssueVec(i) && !io.stalls(b)) || io.flush) {
         entryRam(b)(i).valid := false.B
       }
-      .elsewhen(canEnq && (i.U === enqLocs(b)(ptrWidth - 1, bankBits)) && enqUops(b).valid && !io.flush) {
+      .elsewhen(canEnq && (i.U === enqLocs(b)(ptrWidth - 1, bankBits)) && enqUops(b).valid) {
         val wakeUp1 = VecInit((0 until wakeUpPortNum).map(j =>
           io.wakeup_signals(j).HasRd && enqUops(b).HasRs1 &&
           io.wakeup_signals(j).pd === enqUops(b).ps1
@@ -202,6 +203,8 @@ class ALUIQ(implicit p: Parameters) extends Module {
         iq_entry.rd               := enqUops(b).rd
         iq_entry.rdy1             := !io.busytableVec(enqUops(b).ps1) || wakeUp1 || (enqUops(b).rs1 === 0.U)
         iq_entry.rdy2             := !io.busytableVec(enqUops(b).ps2) || wakeUp2 || (enqUops(b).rs2 === 0.U)
+        // iq_entry.rdy1             := !io.busytableVec(enqUops(b).ps1) || (enqUops(b).rs1 === 0.U)
+        // iq_entry.rdy2             := !io.busytableVec(enqUops(b).ps2) || (enqUops(b).rs2 === 0.U)        
         iq_entry.rs1              := enqUops(b).rs1
         iq_entry.rs2              := enqUops(b).rs2
         iq_entry.valid            := enqUops(b).valid
@@ -220,8 +223,10 @@ class ALUIQ(implicit p: Parameters) extends Module {
           io.wakeup_signals(j).pd === entryRam(b)(i).ps2
         )).asUInt.orR
 
-        entryRam(b)(i).rdy1 := entryRam(b)(i).rdy1 || wakeUp1 || !io.busytableVec(entryRam(b)(i).ps1)
-        entryRam(b)(i).rdy2 := entryRam(b)(i).rdy2 || wakeUp2 || !io.busytableVec(entryRam(b)(i).ps2)
+        // entryRam(b)(i).rdy1 := entryRam(b)(i).rdy1 || wakeUp1 || !io.busytableVec(entryRam(b)(i).ps1)
+        // entryRam(b)(i).rdy2 := entryRam(b)(i).rdy2 || wakeUp2 || !io.busytableVec(entryRam(b)(i).ps2)
+        entryRam(b)(i).rdy1 := entryRam(b)(i).rdy1 || !io.busytableVec(entryRam(b)(i).ps1)
+        entryRam(b)(i).rdy2 := entryRam(b)(i).rdy2 || !io.busytableVec(entryRam(b)(i).ps2)
       }
     }
 

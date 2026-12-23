@@ -31,7 +31,7 @@ class ALUResult(implicit p: Parameters) extends Bundle with HasValid {
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
     val branchPredInfo = new BranchPredInfo
-    val hasPredErr = Bool()
+    val hasException = Bool()
     val flush_pc = UInt(p(ADDR_WIDTH).W)
     val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
     val exceptionType = UInt(p(EXCEPTION_WIDTH).W)
@@ -66,10 +66,10 @@ class SysResult(implicit p: Parameters) extends Bundle with HasValid {
     val result = UInt(p(DATA_WIDTH).W)
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
-    val flush_pc = UInt(p(ADDR_WIDTH).W)
-    val hasPredErr = Bool() // used as exception flag here
-    val exceptionType = UInt(p(EXCEPTION_WIDTH).W)
-    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
+    // commit impl csr write
+    val csr_write_data = UInt(p(DATA_WIDTH).W)
+    val csr_id = UInt(p(CSRID_WIDTH).W)
+    val csr_write_en = Bool()
 }
 
 class ALUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
@@ -119,16 +119,12 @@ class SYSEXUInputInfo(implicit p: Parameters) extends Bundle with HasValid {
     val pc = UInt(p(ADDR_WIDTH).W)
     val imm = UInt(p(DATA_WIDTH).W)
     val funct3 = UInt(3.W)
-    val funct7 = UInt(7.W)
-    val opcode = UInt(7.W)
     val HasRd = Bool()
     val pd = UInt(p(PREG_WIDTH).W)
     val robLoc = UInt(p(ROBID_WIDTH).W)
-    val branchPredInfo = new BranchPredInfo
-    val ps1_data = UInt(p(DATA_WIDTH).W)  
-    val ps2_data = UInt(p(DATA_WIDTH).W)
+    val ps1_data = UInt(p(DATA_WIDTH).W)
     val rs1 = UInt(p(AREG_WIDTH).W)
-    val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
+    val rd = UInt(p(AREG_WIDTH).W)
 }
 
 class IntegerUnitInputInfo(implicit p: Parameters) extends Bundle with HasValid {

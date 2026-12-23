@@ -31,6 +31,7 @@ class ICache(implicit p: Parameters) extends Module {
         val if5_inst_ready = Output(Bool())
         val if5_cacheline = Output(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W))) 
         val if5_meta_info = Output(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))
+        val if5_refill_pa = Input(new PhysicalAddress)
         // to memory, axi
         val axi4_master = new AXI4(pa_bits, p(DATA_WIDTH), 4)
         // resp
@@ -75,6 +76,7 @@ class ICache(implicit p: Parameters) extends Module {
     io.axi4_master <> refiller.io.axi4_master
     io.if2_mshr_id := refiller.io.if2_mshr_id
     io.if2_mshr_id_valid := refiller.io.if2_mshr_id_valid
+    refiller.io.if5_refill_pa := io.if5_refill_pa
 
     refiller.io.if5_mshr_id := io.if5_mshr_id
     refiller.io.if5_mshr_id_valid := io.if5_mshr_id_valid

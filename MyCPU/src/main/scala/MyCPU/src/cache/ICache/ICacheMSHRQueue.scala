@@ -25,6 +25,7 @@ class ICacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
         val icache_refill_valid = Input(Bool())
         val icache_refill_data = Input(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W)))
         val icache_refill_mshr_id = Input(UInt(idxWidth.W))
+        val icache_refill_pa = Input(new PhysicalAddress)
         val icache_meta_info = Input(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))
         val mshr_id       = Output(UInt(idxWidth.W))
         val mshr_id_valid = Output(Bool())
@@ -81,7 +82,9 @@ class ICacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
     val enq_fire = io.enq.valid && ((tail_ptr + 1.U =/= head_ptr) || can_merge)
     val do_enq   = enq_fire && !can_merge          // 真正分配新 entry
     // real release of mshr entry
-    val do_deq   = io.deq_ready && (head_ptr =/= tail_ptr) && mshr_cnt_table(head_ptr) === 0.U
+    val do_deq   = io.deq_ready && 
+        (head_ptr =/= tail_ptr) && 
+        (mshr_cnt_table(head_ptr) === 0.U)
 
     // ---------------- 输出 ----------------
     io.enq_ready := enq_fire || !io.enq.valid      // 标准 ready 语义
@@ -99,13 +102,23 @@ class ICacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
     }
 
     // ---------------- 入队 ----------------
-    when(do_enq) {
+    when(io.flush) {
+        tail_ptr := 0.U
+        for(i <- 0 until size) {
+            mshr_queue(tail_ptr).paddr   := 0.U.asTypeOf(new PhysicalAddress)
+            mshr_queue(tail_ptr).valid   := false.B
+            mshr_queue(tail_ptr).mshr_id := 0.U           
+        }
+    }
+    .elsewhen(do_enq) {
         mshr_queue(tail_ptr).paddr   := io.enq.pa
         mshr_queue(tail_ptr).valid   := true.B
         mshr_queue(tail_ptr).mshr_id := tail_ptr
+
         tail_ptr := tail_ptr + 1.U
 
         mshr_rdy_table(tail_ptr) := false.B
+        mshr_cnt_table(tail_ptr) := 0.U
     }
 
     when(io.if5_mshr_id_valid && io.if5_mshr_id === head_ptr && mshr_rdy_table(head_ptr) && mshr_cnt_table(head_ptr) =/= 0.U) {
@@ -114,25 +127,25 @@ class ICacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
 
     // ---------------- 出队 ----------------
     // all related mshr req are solved, use icache then
-    when(do_deq) {
-        mshr_queue(head_ptr).valid := false.B
-        head_ptr := head_ptr + 1.U
-    }
-
     when(io.flush) {
         head_ptr := 0.U
-        tail_ptr := 0.U
-        deq_head_ptr := 0.U
+    }
+    .elsewhen(do_deq) {
+        head_ptr := head_ptr + 1.U
     }
 
     when(io.icache_refill_valid) {
         mshr_data_table(io.icache_refill_mshr_id) := io.icache_refill_data
         mshr_metainfo_table(io.icache_refill_mshr_id) := io.icache_meta_info
         // cacheline ready
-        mshr_rdy_table(io.icache_refill_mshr_id) := true.B
+        mshr_rdy_table(io.icache_refill_mshr_id) := 
+            io.icache_refill_pa.bits === mshr_queue(io.icache_refill_mshr_id).paddr.bits
     }
 
-    when(io.deq_ready && deq_head_ptr =/= tail_ptr) {
+    when(io.flush) {
+        deq_head_ptr := 0.U
+    }
+    .elsewhen(io.deq_ready && deq_head_ptr =/= tail_ptr && !io.flush) {
         deq_head_ptr := deq_head_ptr + 1.U
     }
 
@@ -142,6 +155,10 @@ class ICacheMSHRQueue(size: Int)(implicit p: Parameters) extends Module {
 
     // used for access refilled cacheline
     io.if5_cacheline := mshr_data_table(io.if5_mshr_id)
-    io.if5_inst_ready := io.if5_mshr_id_valid && mshr_rdy_table(io.if5_mshr_id) && head_ptr =/= tail_ptr
+    io.if5_inst_ready := 
+        io.if5_mshr_id_valid && 
+        mshr_rdy_table(io.if5_mshr_id) && 
+        head_ptr =/= tail_ptr
+
     io.if5_meta_info := mshr_metainfo_table(io.if5_mshr_id)
 }

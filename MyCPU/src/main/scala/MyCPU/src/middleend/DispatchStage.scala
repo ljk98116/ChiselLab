@@ -24,6 +24,8 @@ class DispatchStage(implicit p: Parameters) extends Module {
         // to rob, use dispatch1 reg
         val inorder_uops = Output(Vec(p(FETCH_WIDTH), new uOp))
         val inorder_locs = Input(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
+        val inorder_csr_locs = Input(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
+        val has_prev_csr_loc = Input(Vec(p(FETCH_WIDTH), Bool()))
         // to issue enq stage, take apart mult / div
         val load_uops = Output(Vec(p(FETCH_WIDTH), new uOp))
         val store_uops = Output(Vec(p(FETCH_WIDTH), new uOp))
@@ -157,6 +159,8 @@ class DispatchStage(implicit p: Parameters) extends Module {
     for(i <- 0 until p(FETCH_WIDTH)) {
         dispatch1_renameRes_o(i).LDSpecExec := io.dispatch1_canSpecExec(i)
         dispatch1_renameRes_o(i).rob_loc := io.inorder_locs(i)
+        dispatch1_renameRes_o(i).csr_loc := io.inorder_csr_locs(i)
+        dispatch1_renameRes_o(i).has_prev_csr_loc := io.has_prev_csr_loc(i)
         dispatch1_renameRes_o(i).blockStIds := io.dispatch1_blockStIds(i)
         io.inorder_uops(i) := Mux(io.stall_from_backpipe, 0.U.asTypeOf(new uOp), dispatch1_renameRes_o(i))
     }

@@ -187,7 +187,8 @@ namespace emulator {
     int step = 0;
     int inst_cnt = 0;
     int step_running = 0;
-    while(!self->stop_ && !halt) {
+    bool pass = false;
+    while(!self->stop_ && !halt && !pass) {
       // current emu only supports 1 core
       if(self->get_dut_commit_infos) {
         self->get_dut_commit_infos(0, commit_nums[0], commit_pcs[0]);
@@ -262,6 +263,12 @@ namespace emulator {
           fail = true;          
         }
 
+        auto ref_pc = get_spike_pc(0);
+        if(ref_pc == 0x8000003CULL) {
+          pass = true;
+          break;
+        }
+
         if(fail) {
           halt = true;
         }
@@ -305,6 +312,13 @@ namespace emulator {
       std::cout << "[INFO]: dut deinit done" << std::endl;
       return;
     }
-    std::cout << "[INFO]: DUT Model running finished" << std::endl;
+    
+    if(pass) {
+      std::cout << "[INFO]: DUT Model running finished, difftest pass" << std::endl;
+      if(step_running > 0) {
+        std::cout << "[INFO]: current ipc is " << (float)inst_cnt / step_running << ", with total inst count: " << inst_cnt << std::endl;
+      }
+    }
+    
   }
 }

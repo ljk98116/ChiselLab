@@ -14,7 +14,7 @@ import MyCPU.utils._
 class CheckPointQueue(size: Int)(implicit p: Parameters) extends Module {
     val io = IO(new Bundle {
         val commit_redirect = Input(new CommitUpdateInfo)
-        val commit2_has_checkpoint = Input(Bool())
+        val commit1_has_checkpoint = Input(Bool())
         val enq = Input(Vec(p(FETCH_WIDTH), new CheckPointInfo))
         val deq = Output(new CheckPointInfo)
     })
@@ -48,13 +48,13 @@ class CheckPointQueue(size: Int)(implicit p: Parameters) extends Module {
         }
     }
 
-    headPtr := Mux(io.commit_redirect.flush, 0.U, headPtr + io.commit2_has_checkpoint)
+    headPtr := Mux(io.commit_redirect.flush, 0.U, headPtr + io.commit1_has_checkpoint)
     tailPtr := Mux(io.commit_redirect.flush, 0.U, tailPtr + enqValid)
 
     val deq = WireInit(0.U.asTypeOf(new CheckPointInfo))
 
     for(b <- 0 until p(FETCH_WIDTH)) {
-        when(io.commit_redirect.flush && io.commit_redirect.redirectIdx === b.U && io.commit2_has_checkpoint) {
+        when(io.commit_redirect.flush && io.commit_redirect.redirectIdx === b.U && io.commit1_has_checkpoint) {
             deq := queues(b).io.rdata.asTypeOf(new CheckPointInfo)
         }
     }

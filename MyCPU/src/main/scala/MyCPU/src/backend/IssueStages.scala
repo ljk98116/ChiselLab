@@ -12,6 +12,7 @@ import MyCPU.utils._
 class IssueStages(implicit p: Parameters) extends Module {
     val io = IO(new Bundle {
         val flush = Input(Bool())
+        val rob_state = Input(Bool())
 
         val ldu_uops = Input(Vec(p(FETCH_WIDTH), new uOp))
         val stu_uops = Input(Vec(p(FETCH_WIDTH), new uOp))
@@ -35,6 +36,9 @@ class IssueStages(implicit p: Parameters) extends Module {
         val loadQueueRobEnable = Input(Vec(p(FETCH_WIDTH), new LoadQueueEnable))
         val storeQueueRobEnable = Input(Vec(p(FETCH_WIDTH), new StoreQueueEnable))
 
+		val csr_readable_check_reqs = Output(Vec(p(SYSIQ_SIZE), new CSRRDAbleCheckReq))
+		val csr_readable_check_resps = Input(Vec(p(SYSIQ_SIZE), new CSRRDAbleCheckResp))
+        
         val busyTableVec = Input(UInt((1 << p(PREG_WIDTH)).W))
 
         val ldu_items = Output(Vec(p(LDU_NUM), new LDUIQEntry))
@@ -67,24 +71,28 @@ class IssueStages(implicit p: Parameters) extends Module {
     alu_iq.io.busytableVec := io.busyTableVec
     alu_iq.io.alu_uops := PipeReg(io.alu_uops, io.issue0_stall, io.flush)
     alu_iq.io.wakeup_signals := wakeup_queue.io.wakeup_signals
+    alu_iq.io.rob_state := io.rob_state
 
     mult_iq.io.flush := io.flush
     mult_iq.io.stalls := io.stall_mult_iqs
     mult_iq.io.busytableVec := io.busyTableVec
     mult_iq.io.alu_uops := PipeReg(io.mult_uops, io.issue0_stall, io.flush)
     mult_iq.io.wakeup_signals := wakeup_queue.io.wakeup_signals
+    mult_iq.io.rob_state := io.rob_state
 
     div_iq.io.flush := io.flush
     div_iq.io.stalls := io.stall_div_iqs
     div_iq.io.busytableVec := io.busyTableVec
     div_iq.io.alu_uops := PipeReg(io.div_uops, io.issue0_stall, io.flush)
     div_iq.io.wakeup_signals := wakeup_queue.io.wakeup_signals
+    div_iq.io.rob_state := io.rob_state
 
     rem_iq.io.flush := io.flush
     rem_iq.io.stalls := io.stall_rem_iqs
     rem_iq.io.busytableVec := io.busyTableVec
     rem_iq.io.alu_uops := PipeReg(io.rem_uops, io.issue0_stall, io.flush)
-    rem_iq.io.wakeup_signals := wakeup_queue.io.wakeup_signals    
+    rem_iq.io.wakeup_signals := wakeup_queue.io.wakeup_signals  
+    rem_iq.io.rob_state := io.rob_state  
 
     ldu_iq.io.flush := io.flush
     ldu_iq.io.stalls := io.stall_ldu_iqs
@@ -103,9 +111,13 @@ class IssueStages(implicit p: Parameters) extends Module {
 
     sys_iq.io.flush := io.flush
     sys_iq.io.stalls := io.stall_sys_iqs
-    sys_iq.io.busyTableVec := io.busyTableVec
+    sys_iq.io.busytableVec := io.busyTableVec
     sys_iq.io.sys_uops := PipeReg(io.sys_uops, io.issue0_stall, io.flush)
     sys_iq.io.wakeup_signals := wakeup_queue.io.wakeup_signals
+    sys_iq.io.rob_state := io.rob_state
+    
+    io.csr_readable_check_reqs := sys_iq.io.csr_readable_check_reqs
+    sys_iq.io.csr_readable_check_resps := io.csr_readable_check_resps
 
     io.alu_items := alu_iq.io.aluiq_o
     io.ldu_items := ldu_iq.io.lduiq_o

@@ -27,7 +27,8 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
         val if2_mshr_enqReady = Output(Bool())
         // from pipeline if5 stage
         val if5_mshr_id_valid = Input(Bool())
-        val if5_mshr_id   = Input(UInt(log2Ceil(MSHRQueueSize).W))   
+        val if5_mshr_id   = Input(UInt(log2Ceil(MSHRQueueSize).W))
+        val if5_refill_pa = Input(new PhysicalAddress)
         val if5_inst_ready = Output(Bool()) 
         val if5_cacheline = Output(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W))) 
         val if5_meta_info = Output(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))   
@@ -65,9 +66,9 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
 
     refill_start := mshr_buffer.io.deq.valid
 
-    refill_pa := mshr_buffer.io.deq.paddr
-    refill_mshr_id := mshr_buffer.io.deq.mshr_id
-    refill_mshr_id_valid := mshr_buffer.io.deq.valid
+    refill_pa := Mux(state === sIdle, mshr_buffer.io.deq.paddr, refill_pa)
+    refill_mshr_id := Mux(state === sIdle, mshr_buffer.io.deq.mshr_id, refill_mshr_id)
+    refill_mshr_id_valid := Mux(state === sIdle, mshr_buffer.io.deq.valid, refill_mshr_id_valid)
 
     io.axi4_master.aw.bits.id := 0.U
     io.axi4_master.aw.bits.addr := 0.U
@@ -85,7 +86,7 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     // AR Channel
     io.axi4_master.ar.bits.id := 0.U
     io.axi4_master.ar.bits.burst := 1.U
-    io.axi4_master.ar.bits.addr := mshr_buffer.io.deq.paddr.bits
+    io.axi4_master.ar.bits.addr := refill_pa.bits
     io.axi4_master.ar.bits.len := (burst_len - 1).U
     io.axi4_master.ar.bits.size := log2Ceil(p(DATA_WIDTH) / 8).U // 4bytes/beat
 
@@ -150,6 +151,7 @@ class ICacheRefiller(MSHRQueueSize: Int)(implicit p: Parameters) extends Module 
     mshr_buffer.io.icache_refill_valid := io.icache_refill_resp.valid
     mshr_buffer.io.icache_refill_mshr_id := refill_mshr_id
     mshr_buffer.io.icache_refill_data := io.icache_refill_resp.data
+    mshr_buffer.io.icache_refill_pa := io.icache_refill_resp.pa
     mshr_buffer.io.icache_meta_info := io.icache_refill_resp.metaInfo
 
     io.if5_inst_ready := mshr_buffer.io.if5_inst_ready

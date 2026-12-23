@@ -41,8 +41,16 @@ class ROBResultUpdateInfo(implicit p: Parameters) extends Bundle {
     val result = UInt(p(DATA_WIDTH).W)
 }
 
-class ROBHasPredErrUpdateInfo(implicit p: Parameters) extends Bundle {
+class ROBHasExceptionUpdateInfo(implicit p: Parameters) extends Bundle {
     val valid = Bool()
     val robLoc = UInt(p(ROBID_WIDTH).W)
-    val hasPredErr = Bool()
+    val hasException = Bool()
+}
+
+class ROBCSRWriteReq(implicit p: Parameters) extends Bundle with HasValid {
+    val valid = Bool()
+    val write_en = Bool()
+    val csr_id = UInt(p(CSRID_WIDTH).W)
+    val csr_write_data = UInt(p(DATA_WIDTH).W)
+    val robLoc = UInt(p(ROBID_WIDTH).W)
 }

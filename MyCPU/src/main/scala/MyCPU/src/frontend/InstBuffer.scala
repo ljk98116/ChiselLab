@@ -26,7 +26,8 @@ class InstBuffer(implicit p: Parameters) extends Module {
         val canEnq = Output(Bool())
         // icache io
         val if5_mshr_id_valid = Output(Bool())
-        val if5_mshr_id   = Output(UInt(log2Ceil(p(ICacheMSHRNum)).W))   
+        val if5_mshr_id   = Output(UInt(log2Ceil(p(ICacheMSHRNum)).W))  
+        val if5_refill_pa = Output(new PhysicalAddress) 
         val if5_inst_ready = Input(Bool()) 
         val if5_cacheline = Input(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W)))
         val if5_meta_info = Input(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))
@@ -80,6 +81,7 @@ class InstBuffer(implicit p: Parameters) extends Module {
 
     io.if5_mshr_id_valid := inst_buffer_entries(head_ptr).mshr_valid && canDeq && !io.flush && !io.stall
     io.if5_mshr_id := inst_buffer_entries(head_ptr).mshr
+    io.if5_refill_pa := inst_buffer_entries(head_ptr).pa
 
     head_ptr := Mux(
         io.flush, 0.U, head_ptr + deq_valid

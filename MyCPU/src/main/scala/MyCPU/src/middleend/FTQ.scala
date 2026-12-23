@@ -97,7 +97,7 @@ class FTQ(implicit p: Parameters) extends Module {
 
   // when l1 btb and predictor update done, then ftq can deq
   canDeq := (0 until bankNum).map(b => {
-    headItems(b).valid && headRdys(b) && headAtROBTops(b) || !headItems(b).valid
+    (headItems(b).valid && headRdys(b) && headAtROBTops(b)) || !headItems(b).valid
   }).reduce(_&_) && last_ftq_release_req_valid
 
   canEnq := (0 until bankNum).map(b => 
@@ -156,7 +156,7 @@ class FTQ(implicit p: Parameters) extends Module {
 
     io.FTQIds(i) := Cat(tail, i.U(bankBits.W))
     
-    when(io.ftq_release_reqs.bits(i).valid) {
+    when(io.ftq_release_reqs.valid) {
       update_atRobTop_mask := 1.U << (io.ftq_release_reqs.bits(i).FTQId(
         log2Ceil(p(FTQ_SIZE)) - 1, log2Ceil(p(FETCH_WIDTH))
       ))

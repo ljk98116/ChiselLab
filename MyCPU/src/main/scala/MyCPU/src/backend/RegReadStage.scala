@@ -16,7 +16,7 @@ import MyCPU.utils._
 
 // each bank hold an IQEntry
 // CAM Impl, update IQEntry using exu/mem result
-// 
+// need to know if have same pd write, then can deq
 class RegReadWaitQueue[T <: Data](size: Int, gen: T)(implicit p: Parameters) extends Module {
     val ptrWidth = log2Ceil(size)
     val totalWritePorts = p(ALU_NUM) + p(LDU_NUM) + p(SYS_ALU_NUM) + p(MULT_NUM) +
@@ -38,6 +38,10 @@ class RegReadWaitQueue[T <: Data](size: Int, gen: T)(implicit p: Parameters) ext
         val multResult = Input(Vec(p(MULT_NUM), new ALUResult))
         val divResult = Input(Vec(p(DIV_NUM), new ALUResult))
         val remResult = Input(Vec(p(DIV_NUM), new ALUResult))
+        val prfData1  = Input(UInt(p(DATA_WIDTH).W))
+        val prfValid1 = Input(Bool())
+        val prfData2  = Input(UInt(p(DATA_WIDTH).W))
+        val prfValid2 = Input(Bool())
     })
 
     val headPtr = RegInit(0.U(ptrWidth.W))
@@ -141,9 +145,7 @@ class RegReadWaitQueue[T <: Data](size: Int, gen: T)(implicit p: Parameters) ext
 
     for(i <- 0 until size) {
         if(
-            waitQueue(i).iq_entry.typeName == (new ALUIQEntry).typeName ||
-            waitQueue(i).iq_entry.typeName == (new STUIQEntry).typeName ||
-            waitQueue(i).iq_entry.typeName == (new SYSIQEntry).typeName
+            waitQueue(i).iq_entry.typeName == (new ALUIQEntry).typeName
         ) {
             val ps1 = waitQueue(i).iq_entry.asTypeOf(new ALUIQEntry).ps1
             val ps2 = waitQueue(i).iq_entry.asTypeOf(new ALUIQEntry).ps2
@@ -179,8 +181,8 @@ class RegReadWaitQueue[T <: Data](size: Int, gen: T)(implicit p: Parameters) ext
             }
         }
         else if(waitQueue(i).iq_entry.typeName == (new LDUIQEntry).typeName) {
-            val ps1 = waitQueue(i).iq_entry.asTypeOf(new ALUIQEntry).ps1
-            val HasRs1 = waitQueue(i).iq_entry.asTypeOf(new ALUIQEntry).HasRs1
+            val ps1 = waitQueue(i).iq_entry.asTypeOf(new LDUIQEntry).ps1
+            val HasRs1 = waitQueue(i).iq_entry.asTypeOf(new LDUIQEntry).HasRs1
 
             val ps1HitMask = VecInit((0 until totalWritePorts).map(k => 
                 prf_write_reqs(k).valid && prf_write_reqs(k).HasRd &&
@@ -190,12 +192,31 @@ class RegReadWaitQueue[T <: Data](size: Int, gen: T)(implicit p: Parameters) ext
             val ps1Hit = ps1HitMask.asUInt.orR
             val ps1HitIndex = PriorityEncoder(ps1HitMask)  
 
-            nextRdy1(i) := (ps1Hit && HasRs1) || !HasRs1 || waitQueue(i).iq_entry.asTypeOf(new ALUIQEntry).rs1 === 0.U
+            nextRdy1(i) := (ps1Hit && HasRs1) || !HasRs1 || waitQueue(i).iq_entry.asTypeOf(new LDUIQEntry).rs1 === 0.U
             nextRdy2(i) := true.B
 
             when(ps1Hit) {
                 nextData1(i) := prf_write_reqs(ps1HitIndex).result
             }            
+        }
+        else if(waitQueue(i).iq_entry.typeName == (new SYSIQEntry).typeName) {
+            val ps1 = waitQueue(i).iq_entry.asTypeOf(new SYSIQEntry).ps1
+            val HasRs1 = waitQueue(i).iq_entry.asTypeOf(new SYSIQEntry).HasRs1
+
+            val ps1HitMask = VecInit((0 until totalWritePorts).map(k => 
+                prf_write_reqs(k).valid && prf_write_reqs(k).HasRd &&
+                prf_write_reqs(k).pd === ps1 && HasRs1    
+            ))    
+
+            val ps1Hit = ps1HitMask.asUInt.orR
+            val ps1HitIndex = PriorityEncoder(ps1HitMask)  
+
+            nextRdy1(i) := (ps1Hit && HasRs1) || !HasRs1 || waitQueue(i).iq_entry.asTypeOf(new SYSIQEntry).rs1 === 0.U
+            nextRdy2(i) := true.B
+
+            when(ps1Hit) {
+                nextData1(i) := prf_write_reqs(ps1HitIndex).result
+            }             
         }
     }
 
@@ -214,6 +235,16 @@ class RegReadWaitQueue[T <: Data](size: Int, gen: T)(implicit p: Parameters) ext
             waitQueue(i).rdy2 := waitQueue(i).rdy2 || nextRdy2(i)
             waitQueue(i).data1 := Mux(nextRdy1(i), nextData1(i), waitQueue(i).data1)
             waitQueue(i).data2 := Mux(nextRdy2(i), nextData2(i), waitQueue(i).data2)
+            when(i.U === headPtr) {
+                when(io.prfValid1 && !waitQueue(i).rdy1) {
+                    waitQueue(i).data1 := io.prfData1
+                    waitQueue(i).rdy1  := true.B
+                }
+                when(io.prfValid2 && !waitQueue(i).rdy2) {
+                    waitQueue(i).data2 := io.prfData2
+                    waitQueue(i).rdy2  := true.B
+                }
+            }
         }
     }
 
@@ -235,6 +266,7 @@ class RegReadStage(implicit p: Parameters) extends Module {
 
     val io = IO(new Bundle {
         val flush = Input(Bool())
+        val busyTable = Input(UInt((1 << p(PREG_WIDTH)).W))
         // read queue full then stall
         val ldu_items = Input(Vec(p(LDU_NUM), new LDUIQEntry))
         val stu_items = Input(Vec(p(STU_NUM), new STUIQEntry))
@@ -284,7 +316,8 @@ class RegReadStage(implicit p: Parameters) extends Module {
         val sys_stalls = Input(Vec(p(SYS_ALU_NUM), Bool()))
         val mult_stalls = Input(Vec(p(MULT_NUM), Bool()))
         val div_stalls = Input(Vec(p(DIV_NUM), Bool()))
-        val rem_stalls = Input(Vec(p(DIV_NUM), Bool())) 
+        val rem_stalls = Input(Vec(p(DIV_NUM), Bool()))
+
         val mem0_ld_bank_conflict_stalls = Input(Vec(p(LDU_NUM), Bool()))
         val mem0_st_bank_conflict_stalls = Input(Vec(p(STU_NUM), Bool()))
 
@@ -515,6 +548,41 @@ class RegReadStage(implicit p: Parameters) extends Module {
         }
     })))
 
+    val deqHasRs1s = WireInit(VecInit((0 until totalUnits).map(u => {
+        if(u < p(ALU_NUM))                       alu_wait_queues(u).io.deq.HasRs1
+        else if(u < p(ALU_NUM) + p(LDU_NUM))     ldu_wait_queues(u - p(ALU_NUM)).io.deq.HasRs1
+        else if(u < p(ALU_NUM)+p(LDU_NUM)+p(STU_NUM)) 
+                                                stu_wait_queues(u - p(ALU_NUM) - p(LDU_NUM)).io.deq.HasRs1
+        else if(u < p(ALU_NUM)+p(LDU_NUM)+p(STU_NUM)+p(SYS_ALU_NUM)) 
+                                                sys_wait_queues(u - p(ALU_NUM) - p(LDU_NUM) - p(STU_NUM)).io.deq.HasRs1
+        else if(u < p(ALU_NUM)+p(LDU_NUM)+p(STU_NUM)+p(SYS_ALU_NUM)+p(MULT_NUM))
+                                                mult_wait_queues(u - p(ALU_NUM) - p(LDU_NUM) - p(STU_NUM) - p(SYS_ALU_NUM)).io.deq.HasRs1
+        else if(u < totalUnits - p(DIV_NUM))     div_wait_queues(u - (totalUnits - p(DIV_NUM)*2)).io.deq.HasRs1
+        else                                     rem_wait_queues(u - (totalUnits - p(DIV_NUM))).io.deq.HasRs1
+    })))
+
+    val deqHasRs2s = WireInit(VecInit((0 until totalUnits).map(u => {
+        if(u < p(ALU_NUM))                       alu_wait_queues(u).io.deq.HasRs2
+        else if(u < p(ALU_NUM) + p(LDU_NUM))     ldu_wait_queues(u - p(ALU_NUM)).io.deq.HasRs2
+        else if(u < p(ALU_NUM)+p(LDU_NUM)+p(STU_NUM)) 
+                                                stu_wait_queues(u - p(ALU_NUM) - p(LDU_NUM)).io.deq.HasRs2
+        else if(u < p(ALU_NUM)+p(LDU_NUM)+p(STU_NUM)+p(SYS_ALU_NUM)) 
+                                                sys_wait_queues(u - p(ALU_NUM) - p(LDU_NUM) - p(STU_NUM)).io.deq.HasRs2
+        else if(u < p(ALU_NUM)+p(LDU_NUM)+p(STU_NUM)+p(SYS_ALU_NUM)+p(MULT_NUM))
+                                                mult_wait_queues(u - p(ALU_NUM) - p(LDU_NUM) - p(STU_NUM) - p(SYS_ALU_NUM)).io.deq.HasRs2
+        else if(u < totalUnits - p(DIV_NUM))     div_wait_queues(u - (totalUnits - p(DIV_NUM)*2)).io.deq.HasRs2
+        else                                     rem_wait_queues(u - (totalUnits - p(DIV_NUM))).io.deq.HasRs2
+    })))
+
+    // ps1/ps2 对应 preg 是否还 busy（PRF 未写入）
+    val deqPs1Busy = WireInit(VecInit((0 until totalUnits).map(u =>
+        deqHasRs1s(u) && io.busyTable(deqPs1s(u))
+    )))
+
+    val deqPs2Busy = WireInit(VecInit((0 until totalUnits).map(u =>
+        deqHasRs2s(u) && io.busyTable(deqPs2s(u))
+    )))
+
     val deqBanks1 = WireInit(VecInit(
         Seq.fill(totalUnits)(0.U(bankIdWidth.W))
     ))
@@ -539,8 +607,12 @@ class RegReadStage(implicit p: Parameters) extends Module {
         val bank1s = VecInit(deqPs1s.map(_(bankIdWidth - 1, 0)))
         val bank2s = VecInit(deqPs2s.map(_(bankIdWidth - 1, 0)))
 
-        val valid1s = VecInit(deqRdy1s.map(!_))
-        val valid2s = VecInit(deqRdy2s.map(!_))
+        val valid1s = VecInit((0 until totalUnits).map(u =>
+            !deqRdy1s(u) && !deqPs1Busy(u)      // 需要从 PRF 读 且 PRF 已写入
+        ))
+        val valid2s = VecInit((0 until totalUnits).map(u =>
+            !deqRdy2s(u) && !deqPs2Busy(u)
+        ))
 
         val bankHitMask1 = VecInit((0 until bank1s.length).map(
             i => bank1s(i) === b.U && valid1s(i))).asUInt
@@ -598,7 +670,11 @@ class RegReadStage(implicit p: Parameters) extends Module {
 
         alu_wait_queues(q).io.canDeq := (deqRdy1s(q) || prfValids1(q)) && (deqRdy2s(q) || prfValids2(q))
 
-        io.alu_items_ready(q).valid := alu_wait_queues(q).io.deq.valid && alu_wait_queues(q).io.canDeq
+        io.alu_items_ready(q).valid := 
+            alu_wait_queues(q).io.deq.valid && 
+            alu_wait_queues(q).io.canDeq && 
+            !io.alu_stalls(q)
+
         io.alu_items_ready(q).HasRd := alu_wait_queues(q).io.deq.HasRd
         io.alu_items_ready(q).pd := alu_wait_queues(q).io.deq.pd
         io.alu_items_ready(q).robLoc := alu_wait_queues(q).io.deq.robLoc
@@ -611,7 +687,12 @@ class RegReadStage(implicit p: Parameters) extends Module {
             alu_wait_queues(q).io.deq.opcode === OpcodeVal.JAL
         
         val idx = q
-        io.integer_inputs(q).valid := alu_wait_queues(q).io.canDeq && !is_branch
+        alu_wait_queues(q).io.prfValid1 := prfValids1(idx)
+        alu_wait_queues(q).io.prfData1  := io.prf_read_resp_1(deqBanks1(idx))
+        alu_wait_queues(q).io.prfValid2 := prfValids2(idx)
+        alu_wait_queues(q).io.prfData2  := io.prf_read_resp_2(deqBanks2(idx))
+
+        io.integer_inputs(q).valid := alu_wait_queues(q).io.canDeq && !is_branch && !io.alu_stalls(q)
         io.integer_inputs(q).funct3 := alu_wait_queues(q).io.deq.funct3
         io.integer_inputs(q).funct7 := alu_wait_queues(q).io.deq.funct7
         io.integer_inputs(q).pc := alu_wait_queues(q).io.deq.pc
@@ -635,7 +716,7 @@ class RegReadStage(implicit p: Parameters) extends Module {
         io.integer_inputs(q).is_w_ext := alu_wait_queues(q).io.deq.opcode === OpcodeVal.ADDIW ||
             alu_wait_queues(q).io.deq.opcode === OpcodeVal.ADDW
 
-        io.branch_inputs(q).valid := alu_wait_queues(q).io.canDeq && is_branch
+        io.branch_inputs(q).valid := alu_wait_queues(q).io.canDeq && is_branch && !io.alu_stalls(q)
         io.branch_inputs(q).is_jal := alu_wait_queues(q).io.deq.opcode === OpcodeVal.JAL
         io.branch_inputs(q).data1 :=Mux(
             alu_wait_queues(q).io.deq.rs1 === 0.U, 0.U, 
@@ -669,6 +750,10 @@ class RegReadStage(implicit p: Parameters) extends Module {
 
         val idx = q + p(ALU_NUM)
         ldu_wait_queues(q).io.canDeq := (deqRdy1s(idx) || prfValids1(idx)) && (deqRdy2s(idx) || prfValids2(idx))
+        ldu_wait_queues(q).io.prfValid1 := prfValids1(idx)
+        ldu_wait_queues(q).io.prfData1  := io.prf_read_resp_1(deqBanks1(idx))
+        ldu_wait_queues(q).io.prfValid2 := prfValids2(idx)
+        ldu_wait_queues(q).io.prfData2  := io.prf_read_resp_2(deqBanks2(idx))
 
         io.ldu_items_ready(q).valid := ldu_wait_queues(q).io.canDeq && ldu_wait_queues(q).io.deq.valid
         io.ldu_items_ready(q).HasRd := ldu_wait_queues(q).io.deq.HasRd
@@ -700,6 +785,11 @@ class RegReadStage(implicit p: Parameters) extends Module {
         stu_wait_queues(q).io.remResult := io.remResult
 
         val idx = q + p(ALU_NUM) + p(LDU_NUM)
+        stu_wait_queues(q).io.prfValid1 := prfValids1(idx)
+        stu_wait_queues(q).io.prfData1  := io.prf_read_resp_1(deqBanks1(idx))
+        stu_wait_queues(q).io.prfValid2 := prfValids2(idx)
+        stu_wait_queues(q).io.prfData2  := io.prf_read_resp_2(deqBanks2(idx))
+
         stu_wait_queues(q).io.canDeq := (deqRdy1s(idx) || prfValids1(idx)) && (deqRdy2s(idx) || prfValids2(idx))
 
         io.stu_items_ready(q).valid := stu_wait_queues(q).io.canDeq && stu_wait_queues(q).io.deq.valid
@@ -739,6 +829,10 @@ class RegReadStage(implicit p: Parameters) extends Module {
 
         val idx = q + p(ALU_NUM) + p(LDU_NUM) + p(STU_NUM)
         sys_wait_queues(q).io.canDeq := (deqRdy1s(idx) || prfValids1(idx)) && (deqRdy2s(idx) || prfValids2(idx))
+        sys_wait_queues(q).io.prfValid1 := prfValids1(idx)
+        sys_wait_queues(q).io.prfData1  := io.prf_read_resp_1(deqBanks1(idx))
+        sys_wait_queues(q).io.prfValid2 := prfValids2(idx)
+        sys_wait_queues(q).io.prfData2  := io.prf_read_resp_2(deqBanks2(idx))
 
         io.sys_items_ready(q).valid := sys_wait_queues(q).io.canDeq && sys_wait_queues(q).io.deq.valid
         io.sys_items_ready(q).HasRd := sys_wait_queues(q).io.deq.HasRd
@@ -747,23 +841,14 @@ class RegReadStage(implicit p: Parameters) extends Module {
         io.sys_items_ready(q).pc := sys_wait_queues(q).io.deq.pc
         io.sys_items_ready(q).imm := sys_wait_queues(q).io.deq.imm
         io.sys_items_ready(q).funct3 := sys_wait_queues(q).io.deq.funct3
-        io.sys_items_ready(q).funct7 := sys_wait_queues(q).io.deq.funct7
-        io.sys_items_ready(q).branchPredInfo := sys_wait_queues(q).io.deq.branchPredInfo
-        io.sys_items_ready(q).opcode := sys_wait_queues(q).io.deq.opcode
         io.sys_items_ready(q).ps1_data := Mux(
             sys_wait_queues(q).io.deq.rs1 === 0.U, 0.U, 
             Mux(
                 prfValids1(idx), io.prf_read_resp_1(deqBanks1(idx)), deqData1s(idx)
             )
         )
-        io.sys_items_ready(q).ps2_data := Mux(
-            sys_wait_queues(q).io.deq.rs2 === 0.U, 0.U, 
-            Mux(
-                prfValids2(idx), io.prf_read_resp_2(deqBanks2(idx)), deqData2s(idx)
-            )
-        )
         io.sys_items_ready(q).rs1 := sys_wait_queues(q).io.deq.rs1
-        io.sys_items_ready(q).FTQId := sys_wait_queues(q).io.deq.FTQId
+        io.sys_items_ready(q).rd := sys_wait_queues(q).io.deq.rd
     }
 
     for(q <- 0 until p(MULT_NUM)) {
@@ -780,6 +865,12 @@ class RegReadStage(implicit p: Parameters) extends Module {
         mult_wait_queues(q).io.remResult := io.remResult
 
         val idx = q + p(ALU_NUM) + p(LDU_NUM) + p(STU_NUM) + p(SYS_ALU_NUM)
+        mult_wait_queues(q).io.canDeq := (deqRdy1s(idx) || prfValids1(idx)) && (deqRdy2s(idx) || prfValids2(idx))
+        mult_wait_queues(q).io.prfValid1 := prfValids1(idx)
+        mult_wait_queues(q).io.prfData1  := io.prf_read_resp_1(deqBanks1(idx))
+        mult_wait_queues(q).io.prfValid2 := prfValids2(idx)
+        mult_wait_queues(q).io.prfData2  := io.prf_read_resp_2(deqBanks2(idx))
+
         mult_wait_queues(q).io.canDeq := (deqRdy1s(idx) || prfValids1(idx)) && (deqRdy2s(idx) || prfValids2(idx))
         io.mult_items_ready(q).valid := mult_wait_queues(q).io.canDeq && mult_wait_queues(q).io.deq.valid
         io.mult_items_ready(q).HasRd := mult_wait_queues(q).io.deq.HasRd
@@ -820,6 +911,10 @@ class RegReadStage(implicit p: Parameters) extends Module {
 
         val idx = q + p(ALU_NUM) + p(LDU_NUM) + p(STU_NUM) + p(SYS_ALU_NUM) + p(MULT_NUM)
         div_wait_queues(q).io.canDeq := (deqRdy1s(idx) || prfValids1(idx)) && (deqRdy2s(idx) || prfValids2(idx))
+        div_wait_queues(q).io.prfValid1 := prfValids1(idx)
+        div_wait_queues(q).io.prfData1  := io.prf_read_resp_1(deqBanks1(idx))
+        div_wait_queues(q).io.prfValid2 := prfValids2(idx)
+        div_wait_queues(q).io.prfData2  := io.prf_read_resp_2(deqBanks2(idx))
 
         io.div_items_ready(q).valid := div_wait_queues(q).io.canDeq && div_wait_queues(q).io.deq.valid
         io.div_items_ready(q).HasRd := div_wait_queues(q).io.deq.HasRd
@@ -859,6 +954,11 @@ class RegReadStage(implicit p: Parameters) extends Module {
         rem_wait_queues(q).io.remResult := io.remResult
 
         val idx = q + p(ALU_NUM) + p(LDU_NUM) + p(STU_NUM) + p(SYS_ALU_NUM) + p(MULT_NUM) + p(DIV_NUM)
+        rem_wait_queues(q).io.prfValid1 := prfValids1(idx)
+        rem_wait_queues(q).io.prfData1  := io.prf_read_resp_1(deqBanks1(idx))
+        rem_wait_queues(q).io.prfValid2 := prfValids2(idx)
+        rem_wait_queues(q).io.prfData2  := io.prf_read_resp_2(deqBanks2(idx))
+
         rem_wait_queues(q).io.canDeq := (deqRdy1s(idx) || prfValids1(idx)) && (deqRdy2s(idx) || prfValids2(idx))  
         io.rem_items_ready(q).valid := rem_wait_queues(q).io.canDeq && rem_wait_queues(q).io.deq.valid
         io.rem_items_ready(q).HasRd := rem_wait_queues(q).io.deq.HasRd

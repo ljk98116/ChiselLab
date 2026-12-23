@@ -70,7 +70,7 @@ export PATH:=./firtool-1.43.0/bin:$(PATH)
 export PATH:=./:$(PATH)
 
 .PHONY: all
-all: model $(TARGET) sim_model $(SIM_TARGET) $(EMU_TARGET)
+all: model sim_model $(SIM_TARGET) $(EMU_TARGET) #$(TARGET)
 
 .PHONY: model
 model: verilog cpp
@@ -160,5 +160,7 @@ run_coremark_diff: $(EMU_TARGET) spike
 run_isa_diff:
 	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(ISA_TEST_DIR)/$(ISA_APP) -t
 
+run_isa_spike:
+	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -f $(ISA_TEST_DIR)/$(ISA_APP)
 run_benchmark_diff:
 	$(EMU_TARGET) -r $(HOME)/apps/libdpi.so -d $(SIM_TARGET) -f $(BENCHMARK_TEST_DIR)/$(BENCHMARK_APP) -t

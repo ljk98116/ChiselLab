@@ -84,10 +84,11 @@ object CAUSE_EXCEPTION_VAL {
   val Normal              = "hFF".U(63.W)
 }
 
+// if equal with commit0 csr write inst's robloc[detail], then readable is marked true
 class CSRRDAbleCheckReq(implicit p: Parameters) extends Bundle with HasValid {
   val valid = Bool()
   val csr_id = UInt(p(CSRID_WIDTH).W)
-  val rob_loc = UInt(p(ROBID_WIDTH).W)
+  val rob_loc = UInt((p(ROBID_WIDTH) + p(FETCH_OFFSET)).W)
 } 
 
 class CSRRDAbleCheckResp(implicit p: Parameters) extends Bundle with HasValid {

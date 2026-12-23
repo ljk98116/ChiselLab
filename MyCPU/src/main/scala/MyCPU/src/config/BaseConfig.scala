@@ -43,6 +43,7 @@ case object UseTLB extends FlagConfig
 
 case object FTQ_SIZE extends Field[Int]
 case object CSRID_WIDTH extends Field[Int]
+case object CSR_COUNT extends Field[Int]
 
 class BaseConfig extends Config(
     (site, here, up) => {
@@ -70,6 +71,7 @@ class BaseConfig extends Config(
         case CSRID_WIDTH => 12
         case EXCEPTION_NUM => 256
         case EXCEPTION_WIDTH => log2Ceil(here(EXCEPTION_NUM))
+        case CSR_COUNT => 21
     }
 )
 

@@ -38,10 +38,12 @@ class BackEnd(implicit p: Parameters) extends Module {
         val robTailPtr = Output(UInt(p(ROBID_WIDTH).W))
         val aluResult = Output(Vec(p(ALU_NUM), new ALUResult))
         val sysResult = Output(Vec(p(SYS_ALU_NUM), new SysResult))
-        val commit2_has_checkpoint = Output(Bool())
+        val commit1_has_checkpoint = Output(Bool())
         // from middle end
         val dispatch1_uops = Input(Vec(p(FETCH_WIDTH), new uOp))
         val inorder_locs = Output(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
+        val inorder_csr_locs = Output(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
+        val has_prev_csr_loc = Output(Vec(p(FETCH_WIDTH), Bool()))
         // dcache
         val mem0_bank_reqs = Output(Vec(bankNum, new DCacheReq))
         val dcache_refill_resp = Input(new DCacheRefillResp)
@@ -62,7 +64,7 @@ class BackEnd(implicit p: Parameters) extends Module {
         val load_raw_harvards = DecoupledIO(new LoadRAWHarvardInfo)
         // to middleend
         val ftq_release_reqs = DecoupledIO(Vec(p(FETCH_WIDTH), new FTQReleaseReq))
-        val ftq_ex_stalls = Input(Vec(p(ALU_NUM) + p(SYS_ALU_NUM), Bool()))
+        val ftq_ex_stalls = Input(Vec(p(ALU_NUM), Bool()))
     })
 
     val issueStages = Module(new IssueStages)
@@ -80,6 +82,7 @@ class BackEnd(implicit p: Parameters) extends Module {
 
     // issueStages io
     issueStages.io.flush := rob.io.commit_redirect.valid
+    issueStages.io.rob_state := rob.io.rob_state
     io.issue0_stall := issueStages.io.issue0_stall
 
     issueStages.io.ldu_uops := io.ldu_uops
@@ -103,8 +106,12 @@ class BackEnd(implicit p: Parameters) extends Module {
     issueStages.io.stall_div_iqs := regReadStage.io.stall_div_iqs
     issueStages.io.stall_rem_iqs := regReadStage.io.stall_rem_iqs
 
+    issueStages.io.csr_readable_check_resps := rob.io.csr_readable_check_resps
+    rob.io.csr_readable_check_reqs := issueStages.io.csr_readable_check_reqs
+
     // regReadStage io
     regReadStage.io.flush := rob.io.commit_redirect.valid
+    regReadStage.io.busyTable := prf.io.busyTable
 
     regReadStage.io.ldu_items := issueStages.io.ldu_items
     regReadStage.io.stu_items := issueStages.io.stu_items
@@ -172,7 +179,7 @@ class BackEnd(implicit p: Parameters) extends Module {
     ))
     
     exStage.io.sys_stalls := VecInit((0 until p(SYS_ALU_NUM)).map(
-        i => prf.io.stall_wb1_sys(i) || io.ftq_ex_stalls(i + p(ALU_NUM)) || rob.io.sys_stalls(i)
+        i => prf.io.stall_wb1_sys(i) || rob.io.sys_stalls(i)
     ))
 
     exStage.io.mult_stalls := prf.io.stall_wb1_mult
@@ -187,6 +194,10 @@ class BackEnd(implicit p: Parameters) extends Module {
     exStage.io.mult_inputs := regReadStage.io.mult_inputs
     exStage.io.div_inputs := regReadStage.io.div_inputs
     exStage.io.rem_inputs := regReadStage.io.rem_inputs
+
+    exStage.io.csr_read_datas := rob.io.csr_read_datas
+    rob.io.csr_read_ens := exStage.io.csr_read_ens
+    rob.io.csr_read_ids := exStage.io.csr_read_ids
 
     // memStages io
     memStages.io.flush := rob.io.commit_redirect.valid
@@ -268,6 +279,8 @@ class BackEnd(implicit p: Parameters) extends Module {
     // rob io
     rob.io.dispatch1_uops := io.dispatch1_uops
     io.inorder_locs := rob.io.inorder_locs
+    io.inorder_csr_locs := rob.io.inorder_csr_locs
+    io.has_prev_csr_loc := rob.io.has_prev_csr_loc
 
     rob.io.aluResult := exStage.io.aluResult
     rob.io.lduResult := memStages.io.mem5_ldu_result_o
@@ -278,8 +291,8 @@ class BackEnd(implicit p: Parameters) extends Module {
 
     rob.io.commit1_load_raw_harvards_i := loadBuffer.io.load_raw_harvards
 
-    io.load_raw_harvards <> rob.io.commit2_load_raw_harvards
-    io.commit2_has_checkpoint := rob.io.commit2_has_checkpoint
+    io.load_raw_harvards <> rob.io.commit1_load_raw_harvards
+    io.commit1_has_checkpoint := rob.io.commit1_has_checkpoint
     io.commit_redirect <> rob.io.commit_redirect
 
     io.freeRegIdBufferUpdate.bits := rob.io.freeRegIdBufferUpdate.bits

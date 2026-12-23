@@ -53,11 +53,16 @@ class ALU(implicit p: Parameters) extends Module {
         )
     )
     
-    io.result.branchPredInfo := io.alu_item.branchPredInfo
-    io.result.flush_pc := brTarget
-    io.result.hasPredErr := 
+    val hasBranchPredError = WireInit(false.B)
+
+    hasBranchPredError := 
         (io.alu_item.branchPredInfo.taken ^ brJump) ||
         (brTarget =/= io.alu_item.branchPredInfo.target)
+
+    io.result.branchPredInfo := io.alu_item.branchPredInfo
+    io.result.flush_pc := brTarget
+
+    io.result.hasException := hasBranchPredError
     
     io.result.exceptionType := Mux(
         (io.alu_item.branchPredInfo.taken ^ brJump) ||

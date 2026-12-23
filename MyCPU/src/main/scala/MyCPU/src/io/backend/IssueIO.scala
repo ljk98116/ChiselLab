@@ -34,7 +34,10 @@ class ALUIQEntry(implicit p: Parameters) extends Bundle with HasValid {
     val FTQId = UInt(log2Ceil(p(FTQ_SIZE)).W)
 }
 
-class SYSIQEntry(implicit p: Parameters) extends ALUIQEntry
+class SYSIQEntry(implicit p: Parameters) extends ALUIQEntry {
+    val csrLoc = UInt((p(ROBID_WIDTH) + p(FETCH_OFFSET)).W)
+    val has_prev_csr_loc = Bool()
+}
 
 class LDUIQEntry(implicit p: Parameters) extends Bundle with HasValid {
     val valid = Bool()

@@ -49,6 +49,10 @@ class EXStage(implicit p: Parameters) extends Module {
         val multReadyVec = Output(Vec(p(MULT_NUM), Bool()))
         val divReadyVec = Output(Vec(p(DIV_NUM), Bool()))
         val remReadyVec = Output(Vec(p(DIV_NUM), Bool()))
+
+        val csr_read_ens = Output(Vec(p(SYS_ALU_NUM), Bool()))
+        val csr_read_ids = Output(Vec(p(SYS_ALU_NUM), UInt(p(CSRID_WIDTH).W)))
+        val csr_read_datas = Input(Vec(p(SYS_ALU_NUM), UInt(p(DATA_WIDTH).W)))
     })
 
     val alus = Seq.fill(p(ALU_NUM))(Module(new ALU))
@@ -110,6 +114,10 @@ class EXStage(implicit p: Parameters) extends Module {
         sys_exus(b).io.sys_item := sys_items(b)
 
         io.sysResult(b) := sys_exus(b).io.result
+        
+        io.csr_read_ens(b) := sys_exus(b).io.csr_read_en
+        io.csr_read_ids(b) := sys_exus(b).io.csr_read_id
+        sys_exus(b).io.csr_read_data := io.csr_read_datas(b)
     }
 
     if(p(UseRV32IM) || p(UseRV64I)) {

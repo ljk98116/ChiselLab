@@ -62,6 +62,8 @@ class L1Core(implicit p: Parameters) extends Module {
 
   icache.io.if5_mshr_id := frontEnd.io.if5_mshr_id
   icache.io.if5_mshr_id_valid := frontEnd.io.if5_mshr_id_valid
+  icache.io.if5_refill_pa := frontEnd.io.if5_refill_pa
+  
   frontEnd.io.if5_inst_ready := icache.io.if5_inst_ready
   frontEnd.io.if5_cacheline := icache.io.if5_cacheline
   frontEnd.io.if5_meta_info := icache.io.if5_meta_info
@@ -125,8 +127,10 @@ class L1Core(implicit p: Parameters) extends Module {
   middleEnd.io.commit_robId_write_back := backEnd.io.freeRobIdBufferUpdate
   middleEnd.io.inorder_locs := backEnd.io.inorder_locs
   middleEnd.io.aluResult := backEnd.io.aluResult
-  middleEnd.io.sysResult := backEnd.io.sysResult
-  middleEnd.io.commit2_has_checkpoint := RegNext(backEnd.io.commit2_has_checkpoint)
+  
+  middleEnd.io.commit1_has_checkpoint := RegNext(backEnd.io.commit1_has_checkpoint)
+  middleEnd.io.inorder_csr_locs := backEnd.io.inorder_csr_locs
+  middleEnd.io.has_prev_csr_loc := backEnd.io.has_prev_csr_loc
 
   middleEnd.io.stall_from_backpipe := backEnd.io.issue0_stall
   middleEnd.io.loadRAWHarvard <> backEnd.io.load_raw_harvards

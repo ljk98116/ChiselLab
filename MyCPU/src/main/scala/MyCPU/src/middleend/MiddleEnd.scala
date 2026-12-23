@@ -25,7 +25,7 @@ class MiddleEnd(implicit p: Parameters) extends Module {
 
         // commit stage io
         val commit_redirect = Flipped(DecoupledIO(new CommitUpdateInfo))
-        val commit2_has_checkpoint = Input(Bool())
+        val commit1_has_checkpoint = Input(Bool())
         val stall_from_backpipe = Input(Bool())
         val commit_refill_write_back = Flipped(DecoupledIO(Vec((1 << p(AREG_WIDTH)), new RATCommitEntry)))
         val commit_regid_write_back = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FreeRegIdBufferWriteReq)))
@@ -52,10 +52,11 @@ class MiddleEnd(implicit p: Parameters) extends Module {
         val inorder_uops = Output(Vec(p(FETCH_WIDTH), new uOp))
         // rob tails
         val inorder_locs = Input(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
+        val inorder_csr_locs = Input(Vec(p(FETCH_WIDTH), UInt(p(ROBID_WIDTH).W)))
+        val has_prev_csr_loc = Input(Vec(p(FETCH_WIDTH), Bool()))
         // from backend
         val aluResult = Input(Vec(p(ALU_NUM), new ALUResult))
-        val sysResult = Input(Vec(p(SYS_ALU_NUM), new SysResult))
-        val ftq_ex_stalls = Output(Vec(p(ALU_NUM) + p(SYS_ALU_NUM), Bool()))
+        val ftq_ex_stalls = Output(Vec(p(ALU_NUM), Bool()))
         // rob deq enable
         val ftq_release_reqs = Flipped(DecoupledIO(Vec(p(FETCH_WIDTH), new FTQReleaseReq)))
     })
@@ -83,7 +84,6 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     
     ftq_wb_queue.io.flush := flush
     ftq_wb_queue.io.aluResult := io.aluResult
-    ftq_wb_queue.io.sysResult := io.sysResult
 
     io.ftq_ex_stalls := ftq_wb_queue.io.ftq_ex_stalls
 
@@ -146,6 +146,8 @@ class MiddleEnd(implicit p: Parameters) extends Module {
     dispatch.io.stall_from_backpipe := io.stall_from_backpipe
     dispatch.io.dispatch1_canSpecExec := mdp.io.dispatch1_canSpecExec
     dispatch.io.dispatch1_blockStIds := mdp.io.dispatch1_blockStIds
+    dispatch.io.inorder_csr_locs := io.inorder_csr_locs
+    dispatch.io.has_prev_csr_loc := io.has_prev_csr_loc
 
     io.load_uops := dispatch.io.load_uops
     io.store_uops := dispatch.io.store_uops
@@ -161,7 +163,7 @@ class MiddleEnd(implicit p: Parameters) extends Module {
 
     checkPointQueue.io.commit_redirect := io.commit_redirect.bits
     checkPointQueue.io.enq := freeRegIdBuffer.io.currentHeads
-    checkPointQueue.io.commit2_has_checkpoint := io.commit2_has_checkpoint
+    checkPointQueue.io.commit1_has_checkpoint := io.commit1_has_checkpoint
 
     freeRegIdBuffer.io.checkpointInfo := checkPointQueue.io.deq
     

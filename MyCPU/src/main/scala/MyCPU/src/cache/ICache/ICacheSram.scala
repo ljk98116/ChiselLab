@@ -151,9 +151,9 @@ class ICacheSram(implicit p: Parameters) extends Module {
 
     // itlb must hit
     val if1_icache_access_valid = 
-        if1_icache_req.valid && 
-        io.if1_itlb_resp(0).valid && 
-        io.if1_itlb_resp(0).hit
+        if1_icache_req.valid &&
+        io.if1_itlb_resp.map(_.valid).reduce(_||_) &&
+        io.if1_itlb_resp.map(_.hit).reduce(_||_)
 
     val if1_memReadResult = if1_rdata
 

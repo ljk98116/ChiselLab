@@ -48,6 +48,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
         // to pipeline if5 stage
         val if5_mshr_id = Output(UInt(log2Ceil(p(ICacheMSHRNum)).W))
         val if5_mshr_id_valid = Output(Bool())
+        val if5_refill_pa = Output(new PhysicalAddress)
         val if5_inst_ready = Input(Bool())
         val if5_cacheline = Input(Vec(p(L1CacheLineLength), UInt(p(INST_WIDTH).W)))
         val if5_meta_info = Input(Vec(p(L1CacheLineLength), new ICacheBranchMetaInfo))         
@@ -470,7 +471,8 @@ class FrontEnd(implicit p: Parameters) extends Module {
     for(i <- 0 until p(FETCH_WIDTH)) {
         when(
             ((ras.io.if3_isReturn || ras.io.if3_isCall) && if3_minRASIdx < i.U) ||
-            (l1_taken && if3_l1_btb_resp.hitIndex < i.U) // include if0's l0 jump case
+            (l1_taken && if3_l1_btb_resp.hitIndex < i.U) || // include if0's l0 jump case
+            (if3_redirect.redirect && (if3_redirect.target === l0_fallthrough) && if3_l0_btb_resp.hitIndex < i.U) // need redirect and use l0 fallthrough
         ) {
             if3_ReqValid_o(i) := false.B
         }.otherwise {
@@ -564,6 +566,8 @@ class FrontEnd(implicit p: Parameters) extends Module {
 
     io.if5_mshr_id_valid := inst_buffer.io.if5_mshr_id_valid
     io.if5_mshr_id := inst_buffer.io.if5_mshr_id
+    io.if5_refill_pa := inst_buffer.io.if5_refill_pa
+    
     inst_buffer.io.if5_inst_ready := io.if5_inst_ready
     inst_buffer.io.if5_cacheline := io.if5_cacheline
     inst_buffer.io.if5_meta_info := io.if5_meta_info

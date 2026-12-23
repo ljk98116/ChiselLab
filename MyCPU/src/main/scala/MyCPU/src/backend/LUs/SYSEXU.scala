@@ -580,14 +580,120 @@ import MyCPU.utils._
 //     io.result := result
 // }
 
-// only set CSRReq here, get csr_write_data
+// only get pd's write result here
+// because all CSRRW/S/C insts can read newest csr value now
 class SYSEXU(implicit p : Parameters) extends Module {
     val io = IO(new Bundle {
         val flush = Input(Bool())
         val stall_from_backpipe = Input(Bool())
         val sys_item = Input(new SYSEXUInputInfo)
+        val csr_read_en = Output(Bool())
+        val csr_read_id = Output(UInt(p(CSRID_WIDTH).W))
+        val csr_read_data = Input(UInt(p(DATA_WIDTH).W))
         val result = Output(new SysResult)  
     })
 
+    val result = WireInit(0.U.asTypeOf(new SysResult))
 
+    result.HasRd := io.sys_item.HasRd
+    result.pd := io.sys_item.pd
+    result.result := 0.U
+    result.robLoc := io.sys_item.robLoc
+    result.valid := io.sys_item.valid && !io.flush && !io.stall_from_backpipe
+
+    io.csr_read_en := false.B
+    io.csr_read_id := 0.U
+
+    switch(io.sys_item.funct3) {
+        is(Funct3Val.CSRRW) {
+            io.csr_read_en := io.sys_item.valid && 
+                io.sys_item.rd =/= 0.U
+            io.csr_read_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+
+            result.result := Mux(
+                io.csr_read_en, 
+                io.csr_read_data,
+                0.U
+            )
+            result.csr_write_en := io.sys_item.valid
+            result.csr_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+            result.csr_write_data := io.sys_item.ps1_data
+        }
+        is(Funct3Val.CSRRS) {
+            io.csr_read_en := io.sys_item.valid
+            io.csr_read_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+
+            result.result := Mux(
+                io.csr_read_en, 
+                io.csr_read_data,
+                0.U
+            )
+            result.csr_write_en := io.sys_item.valid &&
+                io.sys_item.rs1 =/= 0.U
+            result.csr_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+            result.csr_write_data := 
+                io.sys_item.ps1_data | io.csr_read_data         
+        }
+        is(Funct3Val.CSRRC) {
+            io.csr_read_en := io.sys_item.valid
+            io.csr_read_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+
+            result.result := Mux(
+                io.csr_read_en, 
+                io.csr_read_data,
+                0.U
+            )        
+            result.csr_write_en := io.sys_item.valid &&
+                io.sys_item.rs1 =/= 0.U
+            result.csr_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+            result.csr_write_data := 
+                io.sys_item.ps1_data & ~io.csr_read_data            
+        }
+        is(Funct3Val.CSRRWI) {
+            io.csr_read_en := io.sys_item.valid &&
+                io.sys_item.rd =/= 0.U
+            io.csr_read_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+
+            result.result := Mux(
+                io.csr_read_en, 
+                io.csr_read_data,
+                0.U
+            )
+            result.csr_write_en := io.sys_item.valid
+            result.csr_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+            result.csr_write_data := io.sys_item.rs1
+        }
+        is(Funct3Val.CSRRSI) {
+            io.csr_read_en := io.sys_item.valid
+            io.csr_read_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+
+            result.result := Mux(
+                io.csr_read_en, 
+                io.csr_read_data,
+                0.U
+            )       
+            result.csr_write_en := io.sys_item.valid &&
+                io.sys_item.rs1 =/= 0.U
+            result.csr_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+            result.csr_write_data := 
+                io.sys_item.ps1_data | io.sys_item.rs1   
+        }
+        is(Funct3Val.CSRRCI) {
+            io.csr_read_en := io.sys_item.valid
+            io.csr_read_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+
+            result.result := Mux(
+                io.csr_read_en, 
+                io.csr_read_data,
+                0.U
+            )
+            result.csr_write_en := io.sys_item.valid &&
+                io.sys_item.rs1 =/= 0.U
+            result.csr_id := io.sys_item.imm(p(CSRID_WIDTH) - 1, 0)
+            result.csr_write_data := 
+                io.sys_item.ps1_data & ~io.sys_item.rs1                       
+        }                
+    }    
+    
+    io.result := result
 }

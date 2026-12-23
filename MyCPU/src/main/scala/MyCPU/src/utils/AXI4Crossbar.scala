@@ -13,16 +13,16 @@ class AXI4Crossbar(masterNum: Int, slaveNum: Int)(implicit p: Parameters) extend
   val idWidth   = 4
 
   val io = IO(new Bundle {
-    // crossbar 作为 slave 面向"上游 master" → 方向翻转
+    // 上游（crossbar 作为 slave 接收请求）
     val slave_axi4s  = Vec(slaveNum,  Flipped(new AXI4(addrWidth, dataWidth, idWidth)))
-    // crossbar 作为 master 面向"下游 slave" → 保持原方向
+    // 下游（crossbar 作为 master 发请求）
     val master_axi4s = Vec(masterNum, new AXI4(addrWidth, dataWidth, idWidth))
   })
 
-  val sptrWidth = log2Ceil(slaveNum)
+  val sptrWidth = math.max(1, log2Ceil(slaveNum))
+  val mptrWidth = math.max(1, log2Ceil(masterNum))
 
-  // ── 1) 先给所有 slave 端口的"后向"信号打默认零 ──
-  //    （这些信号是 crossbar 要驱动的 Output 方向，必须先初始化）
+  // ── 1) 默认零：所有 Output 方向先给默认值 ──
   for (s <- 0 until slaveNum) {
     io.slave_axi4s(s).aw.ready := false.B
     io.slave_axi4s(s).w.ready  := false.B
@@ -32,8 +32,21 @@ class AXI4Crossbar(masterNum: Int, slaveNum: Int)(implicit p: Parameters) extend
     io.slave_axi4s(s).r.valid  := false.B
     io.slave_axi4s(s).r.bits   := 0.U.asTypeOf(new AXI4R(dataWidth, idWidth))
   }
+  for (m <- 0 until masterNum) {
+    io.master_axi4s(m).aw.valid := false.B
+    io.master_axi4s(m).aw.bits  := 0.U.asTypeOf(new AXI4Aw(addrWidth, idWidth))
+    io.master_axi4s(m).w.valid  := false.B
+    io.master_axi4s(m).w.bits   := 0.U.asTypeOf(new AXI4W(dataWidth))
+    io.master_axi4s(m).b.ready  := false.B
+    io.master_axi4s(m).ar.valid := false.B
+    io.master_axi4s(m).ar.bits  := 0.U.asTypeOf(new AXI4Ar(addrWidth, idWidth))
+    io.master_axi4s(m).r.ready  := false.B
+  }
 
-  // ── 2) 每个 master 端口独立轮询选一个 slave ──
+  // ── 2) 每个下游 master 独立 RR 选一个上游 slave（逻辑与原代码完全一致）──
+  val perMHasSel = WireInit(VecInit(Seq.fill(masterNum)(false.B)))
+  val perMSelId  = WireInit(VecInit(Seq.fill(masterNum)(0.U(sptrWidth.W))))
+
   for (m <- 0 until masterNum) {
     val rrCnt = RegInit(0.U(sptrWidth.W))
 
@@ -43,39 +56,68 @@ class AXI4Crossbar(masterNum: Int, slaveNum: Int)(implicit p: Parameters) extend
       io.slave_axi4s(s).b.ready
     }.reverse)
 
-    val hasSel = slaveValidMask.orR
+    val hasSel     = slaveValidMask.orR
     val hasHighSel = (slaveValidMask >> (rrCnt + 1.U)).orR
-    // 关键：截断到 sptrWidth 位，既消除 W004，又让索引回绕正确
-    val selId   = (PriorityEncoder(slaveValidMask >> rrCnt) +& rrCnt)(sptrWidth - 1, 0)
+    val selId      = (PriorityEncoder(slaveValidMask >> rrCnt) +& rrCnt)(sptrWidth - 1, 0)
 
-    // 前向：slave → master（逐信号 Mux）
-    io.master_axi4s(m).aw.valid := Mux(hasSel, io.slave_axi4s(selId).aw.valid, false.B)
-    io.master_axi4s(m).aw.bits  := Mux(hasSel, io.slave_axi4s(selId).aw.bits,
-                                      0.U.asTypeOf(new AXI4Aw(addrWidth, idWidth)))
-    io.master_axi4s(m).w.valid  := Mux(hasSel, io.slave_axi4s(selId).w.valid, false.B)
-    io.master_axi4s(m).w.bits   := Mux(hasSel, io.slave_axi4s(selId).w.bits,
-                                      0.U.asTypeOf(new AXI4W(dataWidth)))
-    io.master_axi4s(m).b.ready  := Mux(hasSel, io.slave_axi4s(selId).b.ready, false.B)
-    io.master_axi4s(m).ar.valid := Mux(hasSel, io.slave_axi4s(selId).ar.valid, false.B)
-    io.master_axi4s(m).ar.bits  := Mux(hasSel, io.slave_axi4s(selId).ar.bits,
-                                      0.U.asTypeOf(new AXI4Ar(addrWidth, idWidth)))
-    io.master_axi4s(m).r.ready  := Mux(hasSel, io.slave_axi4s(selId).r.ready, false.B)
+    perMHasSel(m) := hasSel
+    perMSelId(m)  := selId
 
-    // 后向：master → slave（动态索引送到被选中的 slave）
-    when (hasSel) {
-      io.slave_axi4s(selId).aw.ready := io.master_axi4s(m).aw.ready
-      io.slave_axi4s(selId).w.ready  := io.master_axi4s(m).w.ready
-      io.slave_axi4s(selId).b.valid  := io.master_axi4s(m).b.valid
-      io.slave_axi4s(selId).b.bits   := io.master_axi4s(m).b.bits
-      io.slave_axi4s(selId).ar.ready := io.master_axi4s(m).ar.ready
-      io.slave_axi4s(selId).r.valid  := io.master_axi4s(m).r.valid
-      io.slave_axi4s(selId).r.bits   := io.master_axi4s(m).r.bits
+    // rrCnt 更新：**保持原逻辑完全不变**
+    val fire = io.master_axi4s(m).aw.fire || io.master_axi4s(m).w.fire ||
+               io.master_axi4s(m).b.fire  || io.master_axi4s(m).ar.fire ||
+               io.master_axi4s(m).r.fire
+    rrCnt := Mux(hasHighSel, (rrCnt +& fire.asUInt)(sptrWidth - 1, 0), 0.U)
+  }
+
+  // ── 3) 上游 slave 冲突仲裁：纯组合固定优先级（m 小的优先）──
+  val slaveGranted = WireInit(VecInit(Seq.fill(slaveNum)(false.B)))
+  val slaveGrantId = WireInit(VecInit(Seq.fill(slaveNum)(0.U(mptrWidth.W))))
+
+  for (s <- 0 until slaveNum) {
+    val claimers = VecInit((0 until masterNum).map(m =>
+      perMHasSel(m) && perMSelId(m) === s.U
+    ))
+    slaveGranted(s) := claimers.asUInt.orR
+    slaveGrantId(s) := PriorityEncoder(claimers)
+  }
+
+  // ── 4) 前向：上游 slave → 下游 master（只有被 grant 的 m 能看到）──
+  for (m <- 0 until masterNum) {
+    val mySlaveId = perMSelId(m)
+
+    // 检查"我是否被 grant"（纯组合）
+    val myGranted = WireInit(false.B)
+    for (s <- 0 until slaveNum) {
+      when (mySlaveId === s.U) {
+        myGranted := slaveGranted(s) && (slaveGrantId(s) === m.U)
+      }
     }
 
-    val fire = io.master_axi4s(m).aw.fire || io.master_axi4s(m).w.fire ||
-              io.master_axi4s(m).b.fire  || io.master_axi4s(m).ar.fire ||
-              io.master_axi4s(m).r.fire
+    io.master_axi4s(m).aw.valid := myGranted && io.slave_axi4s(mySlaveId).aw.valid
+    io.master_axi4s(m).aw.bits  := Mux(myGranted, io.slave_axi4s(mySlaveId).aw.bits,
+                                      0.U.asTypeOf(new AXI4Aw(addrWidth, idWidth)))
+    io.master_axi4s(m).w.valid  := myGranted && io.slave_axi4s(mySlaveId).w.valid
+    io.master_axi4s(m).w.bits   := Mux(myGranted, io.slave_axi4s(mySlaveId).w.bits,
+                                      0.U.asTypeOf(new AXI4W(dataWidth)))
+    io.master_axi4s(m).b.ready  := myGranted && io.slave_axi4s(mySlaveId).b.ready
+    io.master_axi4s(m).ar.valid := myGranted && io.slave_axi4s(mySlaveId).ar.valid
+    io.master_axi4s(m).ar.bits  := Mux(myGranted, io.slave_axi4s(mySlaveId).ar.bits,
+                                      0.U.asTypeOf(new AXI4Ar(addrWidth, idWidth)))
+    io.master_axi4s(m).r.ready  := myGranted && io.slave_axi4s(mySlaveId).r.ready
+  }
 
-    rrCnt := Mux(hasHighSel, (rrCnt +& fire.asUInt)(sptrWidth - 1, 0), 0.U)
+  // ── 5) 后向：下游 master → 上游 slave ──
+  for (s <- 0 until slaveNum) {
+    when (slaveGranted(s)) {
+      val gm = slaveGrantId(s)
+      io.slave_axi4s(s).aw.ready := io.master_axi4s(gm).aw.ready
+      io.slave_axi4s(s).w.ready  := io.master_axi4s(gm).w.ready
+      io.slave_axi4s(s).b.valid  := io.master_axi4s(gm).b.valid
+      io.slave_axi4s(s).b.bits   := io.master_axi4s(gm).b.bits
+      io.slave_axi4s(s).ar.ready := io.master_axi4s(gm).ar.ready
+      io.slave_axi4s(s).r.valid  := io.master_axi4s(gm).r.valid
+      io.slave_axi4s(s).r.bits   := io.master_axi4s(gm).r.bits
+    }
   }
 }
