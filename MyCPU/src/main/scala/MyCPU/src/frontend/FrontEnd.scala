@@ -360,7 +360,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
         if2_hasCondJump_o := if2_hasCondJump
         if2_offsets_o := if2_offsets
     }
-    
+
     // if3 stage
     // judge redirect
     val if3_ReqVec = PipeReg(if2_ReqVec_o, if3_stall, if3_flush)
@@ -517,8 +517,14 @@ class FrontEnd(implicit p: Parameters) extends Module {
 
     for(i <- 0 until p(FETCH_WIDTH)) {
         when(
-            ((ras.io.if3_isReturn || ras.io.if3_isCall) && if3_minRASIdx < i.U) ||
-            (l1_taken && if3_l1_btb_resp.hitIndex < i.U) || // include if0's l0 jump case
+            (
+                ras.io.if3_isReturn && // is call needed here ?
+                if3_minRASIdx < i.U
+            ) ||
+            (
+                l1_taken && if3_l1_btb_resp.hitIndex < i.U && 
+                if3_l1_btb_target =/= if3_ReqVec(if3_l1_btb_resp.hitIndex) + 4.U // jump to another loc
+            ) || // include if0's l0 jump case
             (
                 if3_redirect.redirect && 
                 (if3_redirect.target === l0_fallthrough) && 

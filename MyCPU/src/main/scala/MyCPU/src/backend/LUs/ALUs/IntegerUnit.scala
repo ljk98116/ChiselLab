@@ -21,8 +21,20 @@ class IntegerUnit(implicit p: Parameters) extends Module {
     val op2 = WireInit(0.U(p(DATA_WIDTH).W))
 
     op1 := Mux(io.integer_input_info.is_w_ext, io.integer_input_info.data1(31, 0), io.integer_input_info.data1)
-    op2_origin := Mux(io.integer_input_info.is_i_type, io.integer_input_info.imm, io.integer_input_info.data2)
-    op2 := Mux(io.integer_input_info.is_w_ext, op2_origin(31, 0), Cat(Fill(32, op2_origin(31)), op2_origin(31, 0)))
+    op2_origin := Mux(
+        io.integer_input_info.is_i_type, 
+        io.integer_input_info.imm, 
+        io.integer_input_info.data2
+    )
+    op2 := Mux(
+        io.integer_input_info.is_w_ext, 
+        op2_origin(31, 0), 
+        Mux(
+            io.integer_input_info.is_i_type, 
+            Cat(Fill(32, op2_origin(31)), op2_origin(31, 0)),
+            op2_origin
+        )
+    )
 
     dontTouch(op2)
 

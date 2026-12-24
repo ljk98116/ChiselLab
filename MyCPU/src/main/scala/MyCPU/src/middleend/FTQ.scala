@@ -80,8 +80,9 @@ class FTQ(implicit p: Parameters) extends Module {
   val headAtROBTops = (0 until bankNum).map(b => atROBTopBanks(b)(head))
   val headRealTargets = (0 until bankNum).map(b => realTargetBanks(b).io.rdata)
 
+  // keep state until ftq release ready
   val wb1_l1_btb_update_ready = RegInit(false.B)
-  wb1_l1_btb_update_ready := Mux(io.ftq_release_reqs.ready, false.B, io.wb1_l1_btb_update.ready)
+  wb1_l1_btb_update_ready := Mux(io.ftq_release_reqs.ready, false.B, io.wb1_l1_btb_update.ready || wb1_l1_btb_update_ready)
 
   val last_ftq_release_req = RegInit(0.U.asTypeOf(Vec(p(FETCH_WIDTH), new FTQReleaseReq)))
   val last_ftq_release_req_valid = RegInit(false.B)

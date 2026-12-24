@@ -1055,6 +1055,12 @@ class ROB(implicit p: Parameters) extends Module {
     val commit0_csr_write_done = WireInit(false.B)
     val commit0_before_exception_all_ready = WireInit(false.B)
     val commit0_all_ready = WireInit(false.B)
+
+    dontTouch(commit0_before_exception_all_ready)
+    dontTouch(commit0_all_ready)
+    dontTouch(commit0_valid_mask)
+    dontTouch(commit0_uops)
+
     commit0_before_exception_all_ready := 
         VecInit((0 until bankNum).map(
             b => (b.U >= commit0_min_exception_idx) ||
@@ -1062,7 +1068,8 @@ class ROB(implicit p: Parameters) extends Module {
                 (
                     commit0_valid_mask(b) && commit0_rdys(b) &&
                     b.U <= commit0_min_exception_idx
-                ) || commit0_uops(b).opcode === OpcodeVal.SB
+                ) || 
+                commit0_uops(b).opcode === OpcodeVal.SB
         )).asUInt.andR
         
     commit0_csr_write_done :=         
@@ -1301,7 +1308,7 @@ class ROB(implicit p: Parameters) extends Module {
     }
 
     tailPtr := Mux(
-        commit0_has_exception_o,
+        commit0_has_exception_o && commit0_handle_done,
         0.U,
         Mux(canEnq && dispatch_valid, tailPtr + 1.U, tailPtr)
     )

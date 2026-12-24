@@ -191,27 +191,53 @@ class PRFWbQueue(implicit p: Parameters) extends Module {
         Seq.fill(totalWritePorts)(false.B)
     ))
 
-    // prf wb use RR to choose which unit to wb
-    for(b <- 0 until p(PRF_BANKNUM)) {
-        val rrCnt = RegInit(0.U(log2Ceil(totalWritePorts).W))
+	// RR 选择：从 rrCnt 开始循环查找，找不到再回绕到低位
+	// ========= RR 选择器（组合逻辑） =========
+	// 输入：
+	//   hitMask : N bit 命中向量，第 i 位表示第 i 个队列是否命中当前 bank
+	//   start   : 下次搜索起点，范围 [0, N-1]；从 start 到 N-1，然后回绕到 0 到 start-1
+	// 输出：
+	//   access    : 选中的索引
+	//   hasAccess : 是否命中
+	def rrSelect(hitMask: UInt, start: UInt, n: Int, ptrWidth: Int): (UInt, Bool) = {
+		val upperMask = hitMask >> start
+		val lowerMask = hitMask & ((1.U(n.W) << start) - 1.U)
+		val upperHit  = upperMask.orR
+		val lowerHit  = lowerMask.orR
+		val access = Mux(upperHit,
+				(PriorityEncoder(upperMask) +& start)(ptrWidth - 1, 0),
+				PriorityEncoder(lowerMask))
+		val hasAccess = upperHit || lowerHit
+		(access, hasAccess)
+	}
+
+    for (b <- 0 until p(PRF_BANKNUM)) {
+        val ptrWidth = math.max(log2Ceil(p(PRF_BANKNUM)), 1)
         val deqBankIds = deqs.map(_.pd(bankBits - 1, 0))
-        val deqValids = deqs.map(_.valid)
+        val deqValids  = deqs.map(_.valid)
 
-        val bankHitMask = WireInit(0.U(totalWritePorts.W))
-
-        bankHitMask := Cat((0 until totalWritePorts).map(
-            i => deqBankIds(i) === b.U && deqValids(i)
+        val bankHitMask = WireInit(0.U(p(PRF_BANKNUM).W))
+        bankHitMask := Cat((0 until p(PRF_BANKNUM)).map(i =>
+            deqBankIds(i) === b.U && deqValids(i)
         ).reverse)
+        dontTouch(bankHitMask)
 
-        val hasBankHit = bankHitMask.orR
-        val hasHighBankHit = (bankHitMask >> (rrCnt + 1.U)).orR // not include bit rrCnt
-        val rrBankHitIndex = (PriorityEncoder(bankHitMask >> rrCnt) +& rrCnt)(log2Ceil(totalWritePorts) - 1, 0)
+        val start = RegInit(0.U(ptrWidth.W))
+        val (access, hasAccess) = rrSelect(bankHitMask, start, p(PRF_BANKNUM), ptrWidth)
 
-        io.deqs(b) := Mux(hasBankHit, deqs(rrBankHitIndex), 0.U.asTypeOf(new PRFWriteReq))
+        io.deqs(b) := Mux(hasAccess,
+            deqs(access),
+            0.U.asTypeOf(new PRFWriteReq))
 
-        canDeqs(rrBankHitIndex) := hasBankHit
+        // === 关键：只在有访问时置位，避免错误覆盖 ===
+        when (hasAccess) {
+            canDeqs(access) := true.B
+        }
 
-        rrCnt := Mux(hasHighBankHit, rrCnt + 1.U, 0.U)
+        // === 下次起点 = access+1，回绕为 0 ===
+        start := Mux(hasAccess,
+            Mux(access === (p(PRF_BANKNUM) - 1).U, 0.U, access + 1.U),
+            0.U)
     }
 
     for(q <- 0 until p(ALU_NUM)) {
