@@ -286,7 +286,7 @@ class FrontEnd(implicit p: Parameters) extends Module {
     ))
 
     if2_predecode := io.if2_predecode
-
+    
     val if2_pd_call   = VecInit(if2_predecode.zip(if2_ReqValid).map { case (p, v) => p.isCall   && v })
     val if2_pd_return = VecInit(if2_predecode.zip(if2_ReqValid).map { case (p, v) => p.isReturn && v })
     val if2_pd_condJump = VecInit(if2_predecode.zip(if2_ReqValid).map { 
@@ -305,46 +305,93 @@ class FrontEnd(implicit p: Parameters) extends Module {
     val if2_callOrRet = VecInit((0 until p(FETCH_WIDTH)).map(i => if2_pd_call(i) || if2_pd_return(i)))
     if2_minRASIdx := PriorityEncoder(if2_callOrRet)
     
-    val if2_ReqValid_o = WireInit(VecInit(
+
+    val if2_ReqVec_o = WireDefault(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U(p(ADDR_WIDTH).W))
+    ))
+    val if2_ReqValid_o = WireDefault(VecInit(
         Seq.fill(p(FETCH_WIDTH))(false.B)
     ))
-
-    if2_ReqValid_o := VecInit((0 until p(FETCH_WIDTH)).map(
-        i => if2_ReqValid(i) && !if3_redirect.redirect
+    val if2_predecode_o = WireDefault(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new ICacheBranchMetaInfo))
+    ))
+    val if2_l1_btb_resp_o = WireDefault(0.U.asTypeOf(new L1BTBRespInfo))
+    
+    val if2_insts_o = WireDefault(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U(p(DATA_WIDTH).W))
+    ))
+    val if2_icache_hit_o = WireDefault(false.B)
+    val if2_l0_btb_resp_o = WireDefault(0.U.asTypeOf(new L0BTBRespInfo))
+    val if2_pred_resp_o = WireDefault(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U.asTypeOf(new PredictorRespInfo))
+    ))
+    val if2_mshr_id_o = WireDefault(0.U(log2Ceil(p(ICacheMSHRNum)).W))
+    val if2_mshr_id_valid_o = WireDefault(false.B)
+    val if2_pa_o = WireDefault(0.U.asTypeOf(new PhysicalAddress))
+    val if2_minRASIdx_o = WireDefault(0.U(log2Ceil(p(FETCH_WIDTH)).W))
+    val if2_callIdx_o = WireDefault(0.U(log2Ceil(p(FETCH_WIDTH)).W))
+    val if2_returnIdx_o = WireDefault(0.U(log2Ceil(p(FETCH_WIDTH)).W))
+    val if2_firstCondJumpIdx_o = WireDefault(0.U(log2Ceil(p(FETCH_WIDTH)).W))
+    val if2_hasCall_o = WireDefault(false.B)
+    val if2_hasReturn_o = WireDefault(false.B)
+    val if2_hasCondJump_o = WireDefault(false.B)
+    val if2_offsets_o = WireDefault(VecInit(
+        Seq.fill(p(FETCH_WIDTH))(0.U(p(L1CacheOffsetBits).W))
     ))
 
+    when(!if3_redirect.redirect) {
+        if2_ReqVec_o := if2_ReqVec
+        if2_ReqValid_o := if2_ReqValid
+        if2_predecode_o := if2_predecode
+        if2_l1_btb_resp_o := if2_l1_btb_resp
+        if2_insts_o := if2_insts
+        if2_icache_hit_o := if2_icache_hit
+        if2_l0_btb_resp_o := if2_l0_btb_resp
+        if2_pred_resp_o := if2_pred_resp
+        if2_mshr_id_o := io.if2_mshr_id
+        if2_mshr_id_valid_o := io.if2_mshr_id_valid
+        if2_pa_o := if2_pa
+        if2_minRASIdx_o := if2_minRASIdx
+        if2_callIdx_o := if2_callIdx
+        if2_returnIdx_o := if2_returnIdx
+        if2_firstCondJumpIdx_o := if2_firstCondJumpIdx
+        if2_hasCall_o := if2_hasCall
+        if2_hasReturn_o := if2_hasReturn
+        if2_hasCondJump_o := if2_hasCondJump
+        if2_offsets_o := if2_offsets
+    }
+    
     // if3 stage
     // judge redirect
-    val if3_ReqVec = PipeReg(if2_ReqVec, if3_stall, if3_flush)
+    val if3_ReqVec = PipeReg(if2_ReqVec_o, if3_stall, if3_flush)
     val if3_ReqValid = PipeReg(if2_ReqValid_o, if3_stall, if3_flush)
 
-    val if3_predecode = PipeReg(io.if2_predecode, if3_stall, if3_flush)
+    val if3_predecode = PipeReg(if2_predecode_o, if3_stall, if3_flush)
 
     val if3_l0_btb_update = WireInit(0.U.asTypeOf(new L0BTBUpdateInfo))
-    val if3_l1_btb_resp = PipeReg(if2_l1_btb_resp, if3_stall, if3_flush)
+    val if3_l1_btb_resp = PipeReg(if2_l1_btb_resp_o, if3_stall, if3_flush)
 
-    val if3_insts = PipeReg(if2_insts, if3_stall, if3_flush)
-    val if3_icache_hit = PipeReg(if2_icache_hit, if3_stall, if3_flush)
-    val if3_l0_btb_resp = PipeReg(if2_l0_btb_resp, if3_stall, if3_flush)
-    val if3_pred_resp = PipeReg(if2_pred_resp, if3_stall, if3_flush)
-    val if3_mshr_id = PipeReg(io.if2_mshr_id, if3_stall, if3_flush)
-    val if3_mshr_id_valid = PipeReg(io.if2_mshr_id_valid, if3_stall, if3_flush)
+    val if3_insts = PipeReg(if2_insts_o, if3_stall, if3_flush)
+    val if3_icache_hit = PipeReg(if2_icache_hit_o, if3_stall, if3_flush)
+    val if3_l0_btb_resp = PipeReg(if2_l0_btb_resp_o, if3_stall, if3_flush)
+    val if3_pred_resp = PipeReg(if2_pred_resp_o, if3_stall, if3_flush)
+    val if3_mshr_id = PipeReg(if2_mshr_id_o, if3_stall, if3_flush)
+    val if3_mshr_id_valid = PipeReg(if2_mshr_id_valid_o, if3_stall, if3_flush)
 
-    val if3_pa = PipeReg(if2_pa, if3_stall, if3_flush)
+    val if3_pa = PipeReg(if2_pa_o, if3_stall, if3_flush)
 
-    val if3_minRASIdx = PipeReg(if2_minRASIdx, if3_stall, if3_flush)
-    val if3_callIdx   = PipeReg(if2_callIdx, if3_stall, if3_flush)
-    val if3_returnIdx = PipeReg(if2_returnIdx, if3_stall, if3_flush)
-    val if3_firstCondJumpIdx = PipeReg(if2_firstCondJumpIdx, if3_stall, if3_flush)
+    val if3_minRASIdx = PipeReg(if2_minRASIdx_o, if3_stall, if3_flush)
+    val if3_callIdx   = PipeReg(if2_callIdx_o, if3_stall, if3_flush)
+    val if3_returnIdx = PipeReg(if2_returnIdx_o, if3_stall, if3_flush)
+    val if3_firstCondJumpIdx = PipeReg(if2_firstCondJumpIdx_o, if3_stall, if3_flush)
 
-    val if3_hasCall   = PipeReg(if2_hasCall, if3_stall, if3_flush)
-    val if3_hasReturn = PipeReg(if2_hasReturn, if3_stall, if3_flush)
-    val if3_hasCondJump = PipeReg(if2_hasCondJump, if3_stall, if3_flush)
+    val if3_hasCall   = PipeReg(if2_hasCall_o, if3_stall, if3_flush)
+    val if3_hasReturn = PipeReg(if2_hasReturn_o, if3_stall, if3_flush)
+    val if3_hasCondJump = PipeReg(if2_hasCondJump_o, if3_stall, if3_flush)
+    val if3_offsets = PipeReg(if2_offsets_o, if3_stall, if3_flush)
 
     val predResult = if3_pred_resp(if3_l1_btb_resp.hitIndex).counter(counterBits - 1)
     val firstValidIndex = WireInit(0.U(log2Ceil(p(FETCH_WIDTH)).W))
-
-    val if3_offsets = PipeReg(if2_offsets, if3_stall, if3_flush)
 
     dontTouch(firstValidIndex)
     firstValidIndex := PriorityEncoder(if3_ReqValid)
@@ -472,7 +519,11 @@ class FrontEnd(implicit p: Parameters) extends Module {
         when(
             ((ras.io.if3_isReturn || ras.io.if3_isCall) && if3_minRASIdx < i.U) ||
             (l1_taken && if3_l1_btb_resp.hitIndex < i.U) || // include if0's l0 jump case
-            (if3_redirect.redirect && (if3_redirect.target === l0_fallthrough) && if3_l0_btb_resp.hitIndex < i.U) // need redirect and use l0 fallthrough
+            (
+                if3_redirect.redirect && 
+                (if3_redirect.target === l0_fallthrough) && 
+                if3_l0_btb_resp.hitIndex < i.U
+            ) // need redirect and use l0 fallthrough
         ) {
             if3_ReqValid_o(i) := false.B
         }.otherwise {

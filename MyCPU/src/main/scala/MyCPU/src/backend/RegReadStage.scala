@@ -699,7 +699,10 @@ class RegReadStage(implicit p: Parameters) extends Module {
         io.integer_inputs(q).imm := alu_wait_queues(q).io.deq.imm
         io.integer_inputs(q).is_lui := alu_wait_queues(q).io.deq.opcode === OpcodeVal.LUI
         io.integer_inputs(q).is_auipc := alu_wait_queues(q).io.deq.opcode === OpcodeVal.AUIPC
-        io.integer_inputs(q).is_i_type := !(alu_wait_queues(q).io.deq.opcode === OpcodeVal.R)
+        io.integer_inputs(q).is_i_type := !(
+            alu_wait_queues(q).io.deq.opcode === OpcodeVal.R ||
+            alu_wait_queues(q).io.deq.opcode === OpcodeVal.ADDW
+        )
         io.integer_inputs(q).data1 := Mux(
             alu_wait_queues(q).io.deq.rs1 === 0.U, 0.U, 
             Mux(
@@ -718,13 +721,13 @@ class RegReadStage(implicit p: Parameters) extends Module {
 
         io.branch_inputs(q).valid := alu_wait_queues(q).io.canDeq && is_branch && !io.alu_stalls(q)
         io.branch_inputs(q).is_jal := alu_wait_queues(q).io.deq.opcode === OpcodeVal.JAL
-        io.branch_inputs(q).data1 :=Mux(
+        io.branch_inputs(q).data1 := Mux(
             alu_wait_queues(q).io.deq.rs1 === 0.U, 0.U, 
             Mux(
                 prfValids1(idx), io.prf_read_resp_1(deqBanks1(idx)), deqData1s(idx)
             )
         )
-        io.branch_inputs(q).data2 :=Mux(
+        io.branch_inputs(q).data2 := Mux(
             alu_wait_queues(q).io.deq.rs2 === 0.U, 0.U, 
             Mux(
                 prfValids2(idx), io.prf_read_resp_2(deqBanks2(idx)), deqData2s(idx)
