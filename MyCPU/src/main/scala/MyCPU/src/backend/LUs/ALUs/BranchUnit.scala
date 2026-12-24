@@ -64,20 +64,22 @@ class BranchUnit(implicit p: Parameters) extends Module {
 
     if(p(ADDR_WIDTH) == 32) {
         br_target := Mux(
-            br_jump || io.branch_inputs.is_jal, 
-            io.branch_inputs.pc + io.branch_inputs.imm, 
+            br_jump || io.branch_inputs.is_jal || io.branch_inputs.is_jalr, 
+            Mux(io.branch_inputs.is_jalr, io.branch_inputs.data1, io.branch_inputs.pc) + 
+                io.branch_inputs.imm, 
             io.branch_inputs.pc + 4.U
         )
     }
     else {
         br_target := Mux(
-            br_jump || io.branch_inputs.is_jal, 
-            io.branch_inputs.pc + Cat(Fill(32, io.branch_inputs.imm(31)), io.branch_inputs.imm(31, 0)), 
+            br_jump || io.branch_inputs.is_jal || io.branch_inputs.is_jalr, 
+            Mux(io.branch_inputs.is_jalr, io.branch_inputs.data1, io.branch_inputs.pc) + 
+                Cat(Fill(32, io.branch_inputs.imm(31)), io.branch_inputs.imm(31, 0)), 
             io.branch_inputs.pc + 4.U
         )        
     }
 
     io.br_jump := br_jump
     io.br_target := br_target    
-    io.result := Mux(io.branch_inputs.is_jal, io.branch_inputs.pc + 4.U, 0.U)
+    io.result := Mux(io.branch_inputs.is_jal || io.branch_inputs.is_jalr, io.branch_inputs.pc + 4.U, 0.U)
 }

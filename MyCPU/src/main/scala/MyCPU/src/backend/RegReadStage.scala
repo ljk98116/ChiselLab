@@ -720,7 +720,11 @@ class RegReadStage(implicit p: Parameters) extends Module {
             alu_wait_queues(q).io.deq.opcode === OpcodeVal.ADDW
 
         io.branch_inputs(q).valid := alu_wait_queues(q).io.canDeq && is_branch && !io.alu_stalls(q)
-        io.branch_inputs(q).is_jal := alu_wait_queues(q).io.deq.opcode === OpcodeVal.JAL
+        io.branch_inputs(q).is_jal := 
+            alu_wait_queues(q).io.deq.opcode === OpcodeVal.JAL
+        io.branch_inputs(q).is_jalr := 
+            alu_wait_queues(q).io.deq.opcode === OpcodeVal.JALR
+            
         io.branch_inputs(q).data1 := Mux(
             alu_wait_queues(q).io.deq.rs1 === 0.U, 0.U, 
             Mux(

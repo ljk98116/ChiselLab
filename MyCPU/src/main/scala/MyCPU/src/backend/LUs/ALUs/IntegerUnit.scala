@@ -7,6 +7,7 @@ import org.chipsalliance.cde.config._
 import MyCPU.config._
 import MyCPU.io._
 import MyCPU.utils._
+import os.move
 
 class IntegerUnit(implicit p: Parameters) extends Module {
     val io = IO(new Bundle {
@@ -61,7 +62,6 @@ class IntegerUnit(implicit p: Parameters) extends Module {
 
     val result = WireInit(0.U(p(DATA_WIDTH).W))
     val resultw = WireInit(0.U(32.W))
-
     var move_bits = 5
     if(p(DATA_WIDTH) == 64) {
         move_bits = 6
@@ -101,16 +101,8 @@ class IntegerUnit(implicit p: Parameters) extends Module {
                     resultw := op1(31, 0) >> op2(4, 0)
                 }
                 is(Funct7Val.SRA) {
-                    result := Mux(
-                        op1(31), 
-                        (op1 >> op2(move_bits - 1, 0)) & 
-                        ~(0.U)(p(DATA_WIDTH).W) , 
-                        op1 >> op2(move_bits - 1, 0))
-                    resultw := Mux(
-                        op1(31),
-                        (op1(31, 0) >> op2(4, 0)) & ~(0.U)(32.W),
-                        op1(31, 0) >> op2(4, 0)
-                    )
+                    result := (op1.asSInt >> op2(move_bits - 1, 0)).asUInt
+                    resultw := (op1(31, 0).asSInt >> op2(4, 0)).asUInt
                 }
             }
         }

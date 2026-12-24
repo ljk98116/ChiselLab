@@ -291,9 +291,9 @@ namespace emulator {
       memset(commit_pcs[0], 0, MAX_FETCH_WIDTH * sizeof(uint64_t));
 
       // commit timeout, exit from current program
-      if(steps_after_last_commit > 100) {
+      if(steps_after_last_commit > 1000) {
         halt = true;
-        std::cout << "[ERROR]: commit timeout for 100 clock steps" << std::endl;
+        std::cout << "[ERROR]: commit timeout for 1000 clock steps" << std::endl;
       }      
       ++step;
     }

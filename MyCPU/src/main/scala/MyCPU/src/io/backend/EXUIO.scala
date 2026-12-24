@@ -144,6 +144,7 @@ class IntegerUnitInputInfo(implicit p: Parameters) extends Bundle with HasValid 
 class BranchUnitInputInfo(implicit p: Parameters) extends Bundle with HasValid {
     val valid = Bool()
     val is_jal = Bool()
+    val is_jalr = Bool()
     val funct3 = UInt(3.W)
     val data1 = UInt(p(DATA_WIDTH).W)
     val data2 = UInt(p(DATA_WIDTH).W) 
